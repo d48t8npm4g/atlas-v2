@@ -1,0 +1,27 @@
+import { Module } from "@nestjs/common";
+
+import { AppController } from "./app.controller";
+import { AppService } from "./app.service";
+
+import { AuthModule } from "./auth/auth.module";
+import { PrismaModule } from "./prisma/prisma.module";
+import { RawMaterialModule } from "./raw-material/raw-material.module";
+import { CoaModule } from "./coa/coa.module";
+import { AnalysisModule } from "./analysis/analysis.module";
+import { ProductionBatchModule } from "./production-batch/production-batch.module";
+import { StockMovementModule } from "./stock-movement/stock-movement.module";
+
+@Module({
+  imports: [
+    PrismaModule,
+    AuthModule,
+    RawMaterialModule,
+    CoaModule,
+    AnalysisModule,
+    ProductionBatchModule,
+    StockMovementModule,
+  ],
+  controllers: [AppController],
+  providers: [AppService],
+})
+export class AppModule {}

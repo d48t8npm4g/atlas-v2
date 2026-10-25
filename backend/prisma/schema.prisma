@@ -1,0 +1,164 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model RawMaterial {
+  id               String                    @id @default(uuid())
+  lotNo            String                    @unique
+  name             String
+  supplier         String
+  warehouse        String
+  quantity         Float
+  remaining        Float
+  unit             String
+  coaStatus        CoaStatus
+  analysisStatus   AnalysisStatus
+  createdAt        DateTime                  @default(now())
+  updatedAt        DateTime                  @updatedAt
+  releaseStatus    MaterialReleaseStatus     @default(QUARANTINE)
+  coaDocuments     CoaDocument[]
+  analyses         LabAnalysis[]
+  productionUsages ProductionBatchMaterial[]
+  stockMovements   StockMovement[]
+}
+
+model CoaDocument {
+  id            String      @id @default(uuid())
+  rawMaterialId String
+  documentName  String
+  documentNo    String?
+  fileUrl       String?
+  issueDate     DateTime?
+  expiryDate    DateTime?
+  status        CoaStatus   @default(PENDING)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  rawMaterial   RawMaterial @relation(fields: [rawMaterialId], references: [id], onDelete: Cascade)
+
+  @@index([rawMaterialId])
+}
+
+model LabAnalysis {
+  id            String         @id @default(uuid())
+  rawMaterialId String
+  analysisNo    String?
+  laboratory    String?
+  analyst       String?
+  status        AnalysisStatus @default(WAITING)
+  analysisDate  DateTime?
+  completedAt   DateTime?
+  resultSummary String?
+  results       Json?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  rawMaterial   RawMaterial    @relation(fields: [rawMaterialId], references: [id], onDelete: Cascade)
+
+  @@index([rawMaterialId])
+}
+
+model StockMovement {
+  id            String            @id @default(uuid())
+  rawMaterialId String
+  type          StockMovementType
+  quantity      Float
+  unit          String
+  referenceNo   String?
+  reason        String?
+  notes         String?
+  movementDate  DateTime          @default(now())
+  createdAt     DateTime          @default(now())
+  rawMaterial   RawMaterial       @relation(fields: [rawMaterialId], references: [id], onDelete: Cascade)
+
+  @@index([rawMaterialId])
+  @@index([movementDate])
+}
+
+model ProductionBatch {
+  id              String                    @id @default(uuid())
+  batchNo         String                    @unique
+  productName     String
+  status          ProductionBatchStatus     @default(PLANNED)
+  plannedQuantity Float?
+  actualQuantity  Float?
+  unit            String?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime                  @default(now())
+  updatedAt       DateTime                  @updatedAt
+  materials       ProductionBatchMaterial[]
+
+  @@index([status])
+}
+
+model ProductionBatchMaterial {
+  id                String          @id @default(uuid())
+  productionBatchId String
+  rawMaterialId     String
+  quantityUsed      Float
+  unit              String
+  createdAt         DateTime        @default(now())
+  productionBatch   ProductionBatch @relation(fields: [productionBatchId], references: [id], onDelete: Cascade)
+  rawMaterial       RawMaterial     @relation(fields: [rawMaterialId], references: [id], onDelete: Cascade)
+
+  @@unique([productionBatchId, rawMaterialId])
+  @@index([productionBatchId])
+  @@index([rawMaterialId])
+}
+
+enum CoaStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AnalysisStatus {
+  WAITING
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum StockMovementType {
+  IN
+  OUT
+  ADJUSTMENT
+  RESERVATION
+  RELEASE
+}
+
+enum ProductionBatchStatus {
+  PLANNED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum MaterialReleaseStatus {
+  QUARANTINE
+  AVAILABLE
+  REJECTED
+}
+
+enum UserRole {
+  ADMIN
+  OPERATOR
+  VIEWER
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  name         String?
+  role         UserRole @default(OPERATOR)
+  isActive     Boolean  @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([email])
+}
