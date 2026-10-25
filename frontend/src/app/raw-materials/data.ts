@@ -2,7 +2,7 @@ import { RawMaterial } from "./types";
 
 export const rawMaterials: RawMaterial[] = [
   {
-    id: 1,
+    id: "1",
     lotNo: "HP-2026-001",
     name: "Raw Propolis",
     supplier: "Muğla Beekeepers Union",
@@ -15,7 +15,7 @@ export const rawMaterials: RawMaterial[] = [
   },
 
   {
-    id: 2,
+    id: "2",
     lotNo: "ET-2026-014",
     name: "Ethanol 96%",
     supplier: "Tekkim",
@@ -28,7 +28,7 @@ export const rawMaterials: RawMaterial[] = [
   },
 
   {
-    id: 3,
+    id: "3",
     lotNo: "PP-2026-008",
     name: "Bee Pollen",
     supplier: "Aegean Apiary",
