@@ -1,0 +1,99 @@
+"use client";
+
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
+
+type AuthState = "checking" | "authenticated" | "redirecting" | "unavailable";
+
+export default function ProtectedRoutes({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [authState, setAuthState] = useState<AuthState>("checking");
+  const [retryKey, setRetryKey] = useState(0);
+
+  useEffect(() => {
+    if (pathname === "/") {
+      setAuthState("authenticated");
+      return;
+    }
+
+    let isCurrent = true;
+    setAuthState("checking");
+
+    apiFetch(`${API_BASE_URL}/auth/me`, { cache: "no-store" })
+      .then(async (response) => {
+        if (!isCurrent) return;
+
+        if (response.ok) {
+          const user = (await response.json()) as {
+            mustChangePassword?: boolean;
+          };
+
+          if (user.mustChangePassword && pathname !== "/settings/account") {
+            setAuthState("redirecting");
+            router.replace("/settings/account");
+            return;
+          }
+
+          setAuthState("authenticated");
+          return;
+        }
+
+        if (response.status === 401) {
+          setAuthState("redirecting");
+          const returnTo = `${window.location.pathname}${window.location.search}`;
+          router.replace(`/?returnTo=${encodeURIComponent(returnTo)}`);
+          return;
+        }
+
+        setAuthState("unavailable");
+      })
+      .catch(() => {
+        if (isCurrent) setAuthState("unavailable");
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [pathname, retryKey, router]);
+
+  if (pathname === "/" || authState === "authenticated") {
+    return children;
+  }
+
+  if (authState === "unavailable") {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#09090B] px-6 text-center text-white">
+        <div className="max-w-md">
+          <h1 className="text-xl font-semibold">Session check unavailable</h1>
+          <p className="mt-2 text-sm text-zinc-400">
+            Atlas could not verify your session. Check that the backend is
+            running, then try again.
+          </p>
+          <button
+            className="mt-6 rounded-xl bg-blue-600 px-5 py-3 font-medium transition hover:bg-blue-500"
+            onClick={() => setRetryKey((key) => key + 1)}
+            type="button"
+          >
+            Try again
+          </button>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main
+      aria-live="polite"
+      className="flex min-h-screen items-center justify-center bg-[#09090B] text-sm text-zinc-400"
+      role="status"
+    >
+      {authState === "redirecting"
+        ? "Redirecting to sign in…"
+        : "Checking session…"}
+    </main>
+  );
+}

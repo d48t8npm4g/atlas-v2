@@ -4,8 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 
 import { getRawMaterialDashboardStats } from "@/app/raw-materials/services/rawMaterialService";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
 
-const PRODUCTION_API_URL = "http://localhost:3001/production-batches";
+const PRODUCTION_API_URL = `${API_BASE_URL}/production-batches`;
 
 type DashboardStats = {
   totalMaterials: number;
@@ -192,7 +193,7 @@ export default function DashboardPage() {
         setProductionLoading(true);
         setProductionError(null);
 
-        const response = await fetch(PRODUCTION_API_URL, {
+        const response = await apiFetch(PRODUCTION_API_URL, {
           cache: "no-store",
         });
 

@@ -1,4 +1,4 @@
-import { UserRole } from "@prisma/client";
+import { UserRole } from '@prisma/client';
 
 export type AuthUserResponse = {
   id: string;
@@ -6,4 +6,5 @@ export type AuthUserResponse = {
   name: string | null;
   role: UserRole;
   isActive: boolean;
+  mustChangePassword: boolean;
 };

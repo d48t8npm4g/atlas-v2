@@ -1,6 +1,7 @@
 import { RawMaterial } from "../types";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
 
-const API_URL = "http://localhost:3001/raw-materials";
+const API_URL = `${API_BASE_URL}/raw-materials`;
 
 export interface RawMaterialsMeta {
   page: number;
@@ -68,7 +69,7 @@ export async function getRawMaterials(
   console.log("📡 Fetching raw materials:", url);
 
   try {
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: "GET",
       cache: "no-store",
     });
@@ -130,7 +131,7 @@ export async function getRawMaterialsPaginated(
   console.log("📡 Fetching paginated raw materials:", url);
 
   try {
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: "GET",
       cache: "no-store",
     });
@@ -156,7 +157,7 @@ export async function getRawMaterialsPaginated(
 }
 
 export async function getRawMaterialDashboardStats(): Promise<RawMaterialDashboardStats> {
-  const response = await fetch(`${API_URL}/dashboard`, {
+  const response = await apiFetch(`${API_URL}/dashboard`, {
     method: "GET",
     cache: "no-store",
   });
@@ -170,7 +171,7 @@ export async function getRawMaterialDashboardStats(): Promise<RawMaterialDashboa
 export async function getRawMaterial(
   id: string,
 ): Promise<RawMaterial> {
-  const response = await fetch(`${API_URL}/${id}`, {
+  const response = await apiFetch(`${API_URL}/${id}`, {
     method: "GET",
     cache: "no-store",
   });
@@ -184,7 +185,7 @@ export async function getRawMaterial(
 export async function createRawMaterial(
   data: Omit<RawMaterial, "id">,
 ): Promise<RawMaterial> {
-  const response = await fetch(API_URL, {
+  const response = await apiFetch(API_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -202,7 +203,7 @@ export async function updateRawMaterial(
   id: string,
   data: Omit<RawMaterial, "id">,
 ): Promise<RawMaterial> {
-  const response = await fetch(`${API_URL}/${id}`, {
+  const response = await apiFetch(`${API_URL}/${id}`, {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
@@ -216,15 +217,15 @@ export async function updateRawMaterial(
   );
 }
 
-export async function deleteRawMaterial(
+export async function archiveRawMaterial(
   id: string,
-): Promise<void> {
-  const response = await fetch(`${API_URL}/${id}`, {
+): Promise<{ success: boolean; message: string }> {
+  const response = await apiFetch(`${API_URL}/${id}`, {
     method: "DELETE",
   });
 
-  await handleResponse<void>(
+  return handleResponse<{ success: boolean; message: string }>(
     response,
-    "Delete raw material",
+    "Archive raw material",
   );
 }

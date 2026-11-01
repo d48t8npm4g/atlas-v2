@@ -5,13 +5,15 @@ import { useState } from "react";
 
 import StatusBadge from "./StatusBadge";
 import { RawMaterial } from "../types";
-import { deleteRawMaterial } from "../services/rawMaterialService";
+import { archiveRawMaterial } from "../services/rawMaterialService";
 
 interface MaterialsTableProps {
   materials: RawMaterial[];
   loading: boolean;
   error: string;
-  onDeleted?: (id: string) => void;
+  onArchived?: (id: string) => void;
+  canWrite: boolean;
+  isAdmin: boolean;
 }
 
 function coaVariant(status: string) {
@@ -92,14 +94,16 @@ export default function MaterialsTable({
   materials,
   loading,
   error,
-  onDeleted,
+  onArchived,
+  canWrite,
+  isAdmin,
 }: MaterialsTableProps) {
   const [deletingId, setDeletingId] =
     useState<string | null>(null);
 
   async function handleDelete(material: RawMaterial) {
     const confirmed = window.confirm(
-      `Are you sure you want to delete "${material.name}" (${material.lotNo})?`,
+      `Archive "${material.name}" (${material.lotNo})? Its quality and stock history will be kept.`,
     );
 
     if (!confirmed) {
@@ -109,17 +113,17 @@ export default function MaterialsTable({
     try {
       setDeletingId(material.id);
 
-      await deleteRawMaterial(material.id);
+      await archiveRawMaterial(material.id);
 
-      onDeleted?.(material.id);
+      onArchived?.(material.id);
     } catch (err) {
       console.error(
-        "Failed to delete raw material:",
+        "Failed to archive raw material:",
         err,
       );
 
       window.alert(
-        "The raw material could not be deleted. Please try again.",
+        "The raw material could not be archived. Please try again.",
       );
     } finally {
       setDeletingId(null);
@@ -192,12 +196,12 @@ export default function MaterialsTable({
             </span>
           </div>
 
-          <Link
+          {canWrite && <Link
             href="/raw-materials/new"
             className="rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-black transition hover:bg-amber-400"
           >
             + Add Material
-          </Link>
+          </Link>}
         </div>
       </div>
 
@@ -380,14 +384,14 @@ export default function MaterialsTable({
                         View
                       </Link>
 
-                      <Link
+                      {canWrite && <Link
                         href={`/raw-materials/${material.id}/edit`}
                         className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-amber-500 hover:bg-amber-500/10 hover:text-amber-400"
                       >
                         Edit
-                      </Link>
+                      </Link>}
 
-                      <button
+                      {isAdmin && <button
                         type="button"
                         onClick={() =>
                           handleDelete(material)
@@ -395,13 +399,13 @@ export default function MaterialsTable({
                         disabled={
                           deletingId === material.id
                         }
-                        title="Delete raw material"
+                        title="Archive raw material"
                         className="rounded-lg border border-red-900/50 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-red-400 transition hover:border-red-500 hover:bg-red-500/10 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         {deletingId === material.id
-                          ? "Deleting..."
-                          : "Delete"}
-                      </button>
+                          ? "Archiving..."
+                          : "Archive"}
+                      </button>}
                     </div>
                   </td>
                 </tr>

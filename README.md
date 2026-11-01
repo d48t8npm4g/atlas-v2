@@ -1,1 +1,81 @@
 # Atlas v2
+
+Atlas is a factory operations app with a Next.js frontend and a NestJS API backed by PostgreSQL.
+
+## Requirements
+
+- Node.js 20 or newer
+- Docker Desktop
+
+## First-time setup
+
+1. Copy `backend/.env.example` to `backend/.env`.
+2. Set `POSTGRES_PASSWORD`, put the same password in `DATABASE_URL`, and set `JWT_SECRET` to a random value of at least 32 characters. Keep `backend/.env` local; it is ignored by Git.
+3. Start PostgreSQL from the repository root:
+
+   ```powershell
+   docker compose -f backend/docker-compose.yml up -d postgres
+   ```
+
+4. In a terminal, install backend dependencies and apply migrations:
+
+   ```powershell
+   cd backend
+   npm install
+   npx prisma migrate deploy
+   ```
+
+5. Create the first administrator. The password prompt is hidden, and the command only works while the user table is empty:
+
+   ```powershell
+   npm run admin:create
+   ```
+
+6. In a second terminal, start the API:
+
+   ```powershell
+   cd backend
+   npm run start:dev
+   ```
+
+7. In a third terminal, start the frontend:
+
+   ```powershell
+   cd frontend
+   npm install
+   npm run dev
+   ```
+
+Open [http://localhost:3000](http://localhost:3000). The API listens on port `3001`. Set `NEXT_PUBLIC_API_URL` in `frontend/.env.local` if the API is hosted at another address; the default is `http://localhost:3001`.
+
+## Backend deployment with Docker Compose
+
+The deployment profile runs the API and PostgreSQL on loopback ports. Set `DATABASE_URL_DOCKER` in `backend/.env` to connect the API container to `postgres`; URL-encode any special characters in the database password. Set `CORS_ORIGINS` to the public HTTPS origin serving the frontend. Place a TLS reverse proxy in front of the loopback API port, then start the services from the repository root:
+
+```powershell
+docker compose --env-file backend/.env --profile deployment -f backend/docker-compose.yml up --build -d api
+```
+
+The one-shot migration service applies database migrations before the API starts. The API image contains only production dependencies and stores COA attachments in the named `atlas_coa_data` volume. Back up that volume alongside PostgreSQL data. The API and database ports are bound to `127.0.0.1` and are not directly exposed to the network.
+
+See [ATLAS_PROGRESS.md](ATLAS_PROGRESS.md) for completed work, verification notes, and the next items to address.
+
+After signing in as the initial admin, use **User Management** in the sidebar to create operator, viewer, or additional admin accounts, deactivate or reactivate users, and reset another user's password. A reset invalidates their active sessions and requires them to set a new password at their next sign-in; share the temporary password through a private channel.
+
+## Access roles
+
+- **ADMIN** can read and edit records, and delete records.
+- **OPERATOR** can read and perform routine stock, quality, and production operations.
+- **VIEWER** can read records only.
+
+All data APIs require a signed-in user. The health endpoint at `http://localhost:3001/` remains public.
+
+## Build
+
+```powershell
+cd backend
+npm run build
+
+cd ../frontend
+npm run build
+```

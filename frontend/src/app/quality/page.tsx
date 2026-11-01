@@ -7,6 +7,7 @@ import StatusBadge from "@/app/raw-materials/components/StatusBadge";
 import {
   getRawMaterialDashboardStats,
   getRawMaterialsPaginated,
+  RawMaterialsMeta,
 } from "@/app/raw-materials/services/rawMaterialService";
 import {
   AnalysisStatus,
@@ -15,7 +16,16 @@ import {
   ReleaseStatus,
 } from "@/app/raw-materials/types";
 
-const MATERIAL_PAGE_LIMIT = 100;
+const MATERIAL_PAGE_LIMIT = 25;
+
+const EMPTY_META: RawMaterialsMeta = {
+  page: 1,
+  limit: MATERIAL_PAGE_LIMIT,
+  total: 0,
+  totalPages: 0,
+  hasNextPage: false,
+  hasPreviousPage: false,
+};
 
 function analysisVariant(status: AnalysisStatus) {
   switch (status) {
@@ -58,6 +68,8 @@ function formatStatus(status: string) {
 
 export default function QualityPage() {
   const [materials, setMaterials] = useState<RawMaterial[]>([]);
+  const [meta, setMeta] = useState<RawMaterialsMeta>(EMPTY_META);
+  const [page, setPage] = useState(1);
   const [totalMaterials, setTotalMaterials] = useState<number | null>(null);
   const [pendingAnalysis, setPendingAnalysis] = useState<number | null>(null);
   const [pendingCoa, setPendingCoa] = useState<number | null>(null);
@@ -77,7 +89,7 @@ export default function QualityPage() {
         const [stats, materialsResponse] = await Promise.all([
           getRawMaterialDashboardStats(),
           getRawMaterialsPaginated({
-            page: 1,
+            page,
             limit: MATERIAL_PAGE_LIMIT,
           }),
         ]);
@@ -90,12 +102,14 @@ export default function QualityPage() {
         setPendingAnalysis(stats.pendingAnalysis);
         setPendingCoa(stats.coaMissing);
         setMaterials(materialsResponse.data);
+        setMeta(materialsResponse.meta);
       } catch (err) {
         if (cancelled) {
           return;
         }
 
         setMaterials([]);
+        setMeta(EMPTY_META);
         setTotalMaterials(null);
         setPendingAnalysis(null);
         setPendingCoa(null);
@@ -116,7 +130,7 @@ export default function QualityPage() {
     return () => {
       cancelled = true;
     };
-  }, [reloadKey]);
+  }, [page, reloadKey]);
 
   return (
     <section className="min-h-full bg-[#09090b] text-white">
@@ -329,6 +343,37 @@ export default function QualityPage() {
               </>
             )}
           </div>
+
+          {!loading && !error && meta.totalPages > 1 && (
+            <nav
+              aria-label="Quality record pages"
+              className="mt-4 flex items-center justify-between rounded-xl border border-zinc-800 bg-[#111113] px-5 py-4"
+            >
+              <p className="text-sm text-zinc-500">
+                Page <span className="font-medium text-zinc-200">{meta.page}</span> of{" "}
+                <span className="font-medium text-zinc-200">{meta.totalPages}</span>
+                <span className="ml-2 text-zinc-600">({meta.total} lots)</span>
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={!meta.hasPreviousPage}
+                  onClick={() => setPage((current) => Math.max(current - 1, 1))}
+                  className="rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-300 transition hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={!meta.hasNextPage}
+                  onClick={() => setPage((current) => current + 1)}
+                  className="rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-300 transition hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            </nav>
+          )}
         </>
       )}
     </section>

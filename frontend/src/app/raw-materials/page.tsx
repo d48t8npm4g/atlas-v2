@@ -12,6 +12,7 @@ import {
 } from "./services/rawMaterialService";
 
 import { RawMaterial } from "./types";
+import { useCurrentUser } from "@/lib/useCurrentUser";
 
 export interface RawMaterialFilters {
   supplier: string;
@@ -30,6 +31,7 @@ const DEFAULT_META: RawMaterialsMeta = {
 };
 
 export default function RawMaterialsPage() {
+  const { canWrite, isAdmin } = useCurrentUser();
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
 
@@ -332,7 +334,9 @@ export default function RawMaterialsPage() {
           materials={materials}
           loading={loading}
           error={error}
-          onDeleted={(id) => {
+          canWrite={canWrite}
+          isAdmin={isAdmin}
+          onArchived={(id) => {
             setMaterials((current) =>
               current.filter((material) => material.id !== id),
             );

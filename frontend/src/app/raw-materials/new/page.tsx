@@ -1,15 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createRawMaterial } from "../services/rawMaterialService";
 import {
   AnalysisStatus,
   CoaStatus,
 } from "../types";
+import { useCurrentUser } from "@/lib/useCurrentUser";
 
 export default function NewRawMaterialPage() {
   const router = useRouter();
+  const { canWrite, loading: userLoading } = useCurrentUser();
 
   const [lotNo, setLotNo] = useState("");
   const [name, setName] = useState("");
@@ -28,6 +30,10 @@ export default function NewRawMaterialPage() {
     useState<AnalysisStatus>("WAITING");
 
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!userLoading && !canWrite) router.replace("/raw-materials");
+  }, [canWrite, router, userLoading]);
   const [error, setError] = useState("");
 
   async function handleSubmit(
@@ -71,6 +77,8 @@ export default function NewRawMaterialPage() {
       setLoading(false);
     }
   }
+
+  if (userLoading || !canWrite) return null;
 
   return (
     <div className="text-white">

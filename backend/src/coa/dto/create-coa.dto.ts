@@ -1,13 +1,34 @@
+import { Transform } from "class-transformer";
+import {
+  IsDateString,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+} from "class-validator";
+
+const emptyDateToUndefined = ({ value }: { value: unknown }) =>
+  value === "" ? undefined : value;
+
 export class CreateCoaDto {
-    documentName: string;
+  @IsString()
+  @IsNotEmpty()
+  documentName!: string;
 
-    documentNo?: string;
+  @IsOptional()
+  @IsString()
+  documentNo?: string | null;
 
-    fileUrl?: string;
+  @IsOptional()
+  @IsString()
+  fileUrl?: string | null;
 
-    issueDate?: string;
+  @Transform(emptyDateToUndefined)
+  @IsOptional()
+  @IsDateString()
+  issueDate?: string | null;
 
-    expiryDate?: string;
-
-    status?: "PENDING" | "APPROVED" | "REJECTED";
-  }
+  @Transform(emptyDateToUndefined)
+  @IsOptional()
+  @IsDateString()
+  expiryDate?: string | null;
+}

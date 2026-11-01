@@ -1,12 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
+import { useCurrentUser } from "@/lib/useCurrentUser";
 
-const API_URL = "http://localhost:3001";
+const API_URL = API_BASE_URL;
 
 export default function CreateBatchPage() {
   const router = useRouter();
+  const { canWrite, loading: userLoading } = useCurrentUser();
 
   const [batchNo, setBatchNo] = useState("");
   const [productName, setProductName] = useState("");
@@ -16,6 +19,10 @@ export default function CreateBatchPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  useEffect(() => {
+    if (!userLoading && !canWrite) router.replace("/production");
+  }, [canWrite, router, userLoading]);
 
   const handleCreate = async () => {
     setError("");
@@ -63,7 +70,7 @@ export default function CreateBatchPage() {
         body.plannedQuantity = quantity;
       }
 
-      const response = await fetch(API_URL + "/production-batches", {
+      const response = await apiFetch(API_URL + "/production-batches", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -99,6 +106,8 @@ export default function CreateBatchPage() {
       setLoading(false);
     }
   };
+
+  if (userLoading || !canWrite) return null;
 
   return (
     <div className="text-white">

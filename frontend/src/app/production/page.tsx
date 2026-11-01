@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
+import { useCurrentUser } from "@/lib/useCurrentUser";
 
 type ProductionBatchStatus =
   | "PLANNED"
@@ -35,7 +37,7 @@ interface ProductionBatch {
   }[];
 }
 
-const API_URL = "http://localhost:3001";
+const API_URL = API_BASE_URL;
 
 function getStatusClass(status: ProductionBatchStatus) {
   switch (status) {
@@ -56,6 +58,7 @@ function formatStatus(status: ProductionBatchStatus) {
 
 export default function ProductionPage() {
   const router = useRouter();
+  const { canWrite } = useCurrentUser();
 
   const [batches, setBatches] = useState<ProductionBatch[]>([]);
   const [loading, setLoading] = useState(true);
@@ -67,7 +70,7 @@ export default function ProductionPage() {
         setLoading(true);
         setError(null);
 
-        const response = await fetch(
+        const response = await apiFetch(
           API_URL + "/production-batches",
           {
             cache: "no-store",
@@ -112,13 +115,13 @@ export default function ProductionPage() {
             </p>
           </div>
 
-          <button
+          {canWrite && <button
             type="button"
             onClick={() => router.push("/production/create")}
             className="rounded-xl bg-amber-500 px-5 py-3 text-sm font-semibold text-black transition hover:bg-amber-400"
           >
             + Create Batch
-          </button>
+          </button>}
         </div>
 
         <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-4">

@@ -7,13 +7,20 @@ import {
   Post,
   Put,
   Query,
+  UseGuards,
 } from "@nestjs/common";
+import { UserRole } from "@prisma/client";
 
+import { JwtAuthGuard } from "../auth/jwt-auth.guard";
+import { Roles } from "../auth/roles.decorator";
+import { RolesGuard } from "../auth/roles.guard";
 import { RawMaterialService } from "./raw-material.service";
 import { CreateRawMaterialDto } from "./dto/create-raw-material.dto";
 import { UpdateRawMaterialDto } from "./dto/update-raw-material.dto";
+import { SearchRawMaterialDto } from "./dto/search-raw-material.dto";
 
 @Controller("raw-materials")
+@UseGuards(JwtAuthGuard, RolesGuard)
 export class RawMaterialController {
   constructor(
     private readonly rawMaterialService: RawMaterialService,
@@ -25,24 +32,8 @@ export class RawMaterialController {
   }
 
   @Get()
-  async findAll(
-    @Query("search") search?: string,
-    @Query("supplier") supplier?: string,
-    @Query("warehouse") warehouse?: string,
-    @Query("coaStatus") coaStatus?: string,
-    @Query("analysisStatus") analysisStatus?: string,
-    @Query("page") page?: string,
-    @Query("limit") limit?: string,
-  ) {
-    return this.rawMaterialService.findAll({
-      search,
-      supplier,
-      warehouse,
-      coaStatus,
-      analysisStatus,
-      page,
-      limit,
-    });
+  async findAll(@Query() query: SearchRawMaterialDto) {
+    return this.rawMaterialService.findAll(query);
   }
 
   @Get(":id")
@@ -53,6 +44,7 @@ export class RawMaterialController {
   }
 
   @Post()
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
   async create(
     @Body() dto: CreateRawMaterialDto,
   ) {
@@ -60,6 +52,7 @@ export class RawMaterialController {
   }
 
   @Put(":id")
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
   async update(
     @Param("id") id: string,
     @Body() dto: UpdateRawMaterialDto,
@@ -68,6 +61,7 @@ export class RawMaterialController {
   }
 
   @Delete(":id")
+  @Roles(UserRole.ADMIN)
   async remove(
     @Param("id") id: string,
   ) {

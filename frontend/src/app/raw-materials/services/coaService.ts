@@ -1,4 +1,4 @@
-const API_BASE_URL = "http://localhost:3001";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
 
 export interface CoaDocument {
   id: string;
@@ -24,7 +24,7 @@ export interface CreateCoaData {
 export async function getCoas(
   rawMaterialId: string,
 ): Promise<CoaDocument[]> {
-  const response = await fetch(
+  const response = await apiFetch(
     `${API_BASE_URL}/raw-materials/${rawMaterialId}/coa`,
     {
       method: "GET",
@@ -51,7 +51,7 @@ export async function createCoa(
   rawMaterialId: string,
   data: CreateCoaData,
 ): Promise<CoaDocument> {
-  const response = await fetch(
+  const response = await apiFetch(
     `${API_BASE_URL}/raw-materials/${rawMaterialId}/coa`,
     {
       method: "POST",
@@ -73,12 +73,38 @@ export async function createCoa(
   return response.json();
 }
 
+export async function uploadCoaFile(
+  rawMaterialId: string,
+  coaId: string,
+  file: File,
+): Promise<CoaDocument> {
+  const body = new FormData();
+  body.append("file", file);
+
+  const response = await apiFetch(
+    `${API_BASE_URL}/raw-materials/${rawMaterialId}/coa/${coaId}/file`,
+    { method: "POST", body },
+  );
+
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as
+      | { message?: string | string[] }
+      | null;
+    const message = Array.isArray(payload?.message)
+      ? payload.message.join(" ")
+      : payload?.message;
+    throw new Error(message || "COA file could not be uploaded.");
+  }
+
+  return response.json();
+}
+
 export async function updateCoaStatus(
   rawMaterialId: string,
   coaId: string,
   status: "PENDING" | "APPROVED" | "REJECTED",
 ): Promise<CoaDocument> {
-  const response = await fetch(
+  const response = await apiFetch(
     `${API_BASE_URL}/raw-materials/${rawMaterialId}/coa/${coaId}/status`,
     {
       method: "PUT",
@@ -104,7 +130,7 @@ export async function deleteCoa(
   rawMaterialId: string,
   coaId: string,
 ): Promise<void> {
-  const response = await fetch(
+  const response = await apiFetch(
     `${API_BASE_URL}/raw-materials/${rawMaterialId}/coa/${coaId}`,
     {
       method: "DELETE",

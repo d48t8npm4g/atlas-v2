@@ -6,14 +6,20 @@ import {
   Param,
   Post,
   Put,
+  UseGuards,
 } from "@nestjs/common";
+import { UserRole } from "@prisma/client";
 
-import { ProductionBatchStatus } from "@prisma/client";
-
+import { JwtAuthGuard } from "../auth/jwt-auth.guard";
+import { Roles } from "../auth/roles.decorator";
+import { RolesGuard } from "../auth/roles.guard";
 import { ProductionBatchService } from "./production-batch.service";
-import type { CreateProductionBatchDto } from "./dto/create-production-batch.dto";
+import { CreateProductionBatchDto } from "./dto/create-production-batch.dto";
+import { AddProductionMaterialDto } from "./dto/add-production-material.dto";
+import { UpdateProductionBatchStatusDto } from "./dto/update-production-batch-status.dto";
 
 @Controller("production-batches")
+@UseGuards(JwtAuthGuard, RolesGuard)
 export class ProductionBatchController {
   constructor(
     private readonly productionBatchService: ProductionBatchService,
@@ -30,39 +36,40 @@ export class ProductionBatchController {
   }
 
   @Post()
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
   async create(@Body() dto: CreateProductionBatchDto) {
     return this.productionBatchService.create(dto);
   }
 
   @Put(":id/status")
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
   async updateStatus(
     @Param("id") id: string,
-    @Body("status") status: ProductionBatchStatus,
-    @Body("actualQuantity") actualQuantity?: number,
+    @Body() dto: UpdateProductionBatchStatusDto,
   ) {
     return this.productionBatchService.updateStatus(
       id,
-      status,
-      actualQuantity,
+      dto.status,
+      dto.actualQuantity ?? undefined,
     );
   }
 
   @Post(":id/materials")
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
   async addMaterial(
     @Param("id") productionBatchId: string,
-    @Body("rawMaterialId") rawMaterialId: string,
-    @Body("quantityUsed") quantityUsed: number,
-    @Body("unit") unit: string,
+    @Body() dto: AddProductionMaterialDto,
   ) {
     return this.productionBatchService.addMaterial(
       productionBatchId,
-      rawMaterialId,
-      quantityUsed,
-      unit,
+      dto.rawMaterialId,
+      dto.quantityUsed,
+      dto.unit,
     );
   }
 
   @Delete(":id/materials/:rawMaterialId")
+  @Roles(UserRole.ADMIN)
   async removeMaterial(
     @Param("id") productionBatchId: string,
     @Param("rawMaterialId") rawMaterialId: string,

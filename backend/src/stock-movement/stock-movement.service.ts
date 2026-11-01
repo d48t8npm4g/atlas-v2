@@ -1,18 +1,35 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
 
-import { StockMovementType } from "@prisma/client";
+import { Prisma, StockMovementType } from "@prisma/client";
 
 import { PrismaService } from "../prisma/prisma.service";
+import { isCoaExpired } from "../coa/coa-expiry";
 
 @Injectable()
 export class StockMovementService {
   constructor(
     private readonly prisma: PrismaService,
   ) {}
+
+  async findRecent(limit = 10) {
+    const safeLimit = Math.min(Math.max(Math.trunc(limit) || 10, 1), 100);
+
+    return this.prisma.stockMovement.findMany({
+      where: { rawMaterial: { archivedAt: null } },
+      orderBy: [{ movementDate: "desc" }, { id: "desc" }],
+      take: safeLimit,
+      include: {
+        rawMaterial: {
+          select: { id: true, lotNo: true, name: true },
+        },
+      },
+    });
+  }
 
   async findByRawMaterial(
     rawMaterialId: string,
@@ -52,7 +69,7 @@ export class StockMovementService {
       movementDate?: Date;
     },
   ) {
-    if (data.quantity <= 0) {
+    if (!Number.isFinite(data.quantity) || data.quantity <= 0) {
       throw new BadRequestException(
         "Quantity must be greater than zero.",
       );
@@ -61,9 +78,10 @@ export class StockMovementService {
     return this.prisma.$transaction(
       async (tx) => {
         const rawMaterial =
-          await tx.rawMaterial.findUnique({
+          await tx.rawMaterial.findFirst({
             where: {
               id: rawMaterialId,
+              archivedAt: null,
             },
           });
 
@@ -73,8 +91,15 @@ export class StockMovementService {
           );
         }
 
+        if (data.unit !== rawMaterial.unit) {
+          throw new BadRequestException(
+            `Unit mismatch. Raw material unit is ${rawMaterial.unit}, but ${data.unit} was provided.`,
+          );
+        }
+
         let newRemaining =
           rawMaterial.remaining;
+        let newReserved = rawMaterial.reserved;
 
         if (data.type === "IN") {
           newRemaining += data.quantity;
@@ -90,6 +115,8 @@ export class StockMovementService {
             );
           }
 
+          await this.ensureCoaCurrent(tx, rawMaterialId, rawMaterial.lotNo);
+
           if (
             rawMaterial.remaining <
             data.quantity
@@ -103,6 +130,15 @@ export class StockMovementService {
         }
 
         if (data.type === "ADJUSTMENT") {
+          if (
+            data.quantity + rawMaterial.reserved >
+            rawMaterial.quantity
+          ) {
+            throw new BadRequestException(
+              "Adjusted available stock plus reservations cannot exceed the total quantity.",
+            );
+          }
+
           newRemaining = data.quantity;
         }
 
@@ -116,6 +152,8 @@ export class StockMovementService {
             );
           }
 
+          await this.ensureCoaCurrent(tx, rawMaterialId, rawMaterial.lotNo);
+
           if (
             rawMaterial.remaining <
             data.quantity
@@ -124,17 +162,23 @@ export class StockMovementService {
               `Insufficient stock for reservation. Available: ${rawMaterial.remaining} ${rawMaterial.unit}.`,
             );
           }
+
+          newRemaining -= data.quantity;
+          newReserved += data.quantity;
         }
 
         if (data.type === "RELEASE") {
           if (
-            rawMaterial.remaining <
+            rawMaterial.reserved <
             data.quantity
           ) {
             throw new BadRequestException(
-              `Cannot release more than available stock. Available: ${rawMaterial.remaining} ${rawMaterial.unit}.`,
+              `Cannot release more than reserved stock. Reserved: ${rawMaterial.reserved} ${rawMaterial.unit}.`,
             );
           }
+
+          newRemaining += data.quantity;
+          newReserved -= data.quantity;
         }
 
         if (newRemaining < 0) {
@@ -160,17 +204,117 @@ export class StockMovementService {
             },
           });
 
-        await tx.rawMaterial.update({
-          where: {
-            id: rawMaterialId,
-          },
-          data: {
-            remaining: newRemaining,
-          },
-        });
+        if (data.type === "OUT") {
+          const stockUpdate = await tx.rawMaterial.updateMany({
+            where: {
+              id: rawMaterialId,
+              archivedAt: null,
+              releaseStatus: "AVAILABLE",
+              unit: data.unit,
+              remaining: rawMaterial.remaining,
+              reserved: rawMaterial.reserved,
+            },
+            data: {
+              remaining: {
+                decrement: data.quantity,
+              },
+            },
+          });
+
+          if (stockUpdate.count !== 1) {
+            throw new ConflictException(
+              "Stock changed while recording this movement. Refresh and retry.",
+            );
+          }
+        } else if (data.type === "IN") {
+          const stockUpdate = await tx.rawMaterial.updateMany({
+            where: {
+              id: rawMaterialId,
+              archivedAt: null,
+              unit: data.unit,
+            },
+            data: {
+              quantity: {
+                increment: data.quantity,
+              },
+              remaining: {
+                increment: data.quantity,
+              },
+            },
+          });
+
+          if (stockUpdate.count !== 1) {
+            throw new ConflictException(
+              "Stock changed while recording this movement. Refresh and retry.",
+            );
+          }
+        } else if (data.type === "ADJUSTMENT") {
+          const stockUpdate = await tx.rawMaterial.updateMany({
+            where: {
+              id: rawMaterialId,
+              archivedAt: null,
+              unit: data.unit,
+              remaining: rawMaterial.remaining,
+              reserved: rawMaterial.reserved,
+            },
+            data: {
+              remaining: newRemaining,
+            },
+          });
+
+          if (stockUpdate.count !== 1) {
+            throw new ConflictException(
+              "Stock changed while recording this adjustment. Refresh and retry.",
+            );
+          }
+        } else if (
+          data.type === "RESERVATION" ||
+          data.type === "RELEASE"
+        ) {
+          const stockUpdate = await tx.rawMaterial.updateMany({
+            where: {
+              id: rawMaterialId,
+              archivedAt: null,
+              unit: data.unit,
+              remaining: rawMaterial.remaining,
+              reserved: rawMaterial.reserved,
+              ...(data.type === "RESERVATION"
+                ? { releaseStatus: "AVAILABLE" as const }
+                : {}),
+            },
+            data: {
+              remaining: newRemaining,
+              reserved: newReserved,
+            },
+          });
+
+          if (stockUpdate.count !== 1) {
+            throw new ConflictException(
+              "Stock changed while recording this reservation. Refresh and retry.",
+            );
+          }
+        }
 
         return movement;
       },
     );
+  }
+
+  private async ensureCoaCurrent(
+    tx: Prisma.TransactionClient,
+    rawMaterialId: string,
+    lotNo: string,
+  ) {
+    const latestCoa = await tx.coaDocument.findFirst({
+      where: { rawMaterialId },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: { expiryDate: true },
+    });
+
+    if (latestCoa && isCoaExpired(latestCoa.expiryDate)) {
+      throw new BadRequestException(
+        `Raw material ${lotNo} cannot be used because its COA has expired.`,
+      );
+    }
   }
 }

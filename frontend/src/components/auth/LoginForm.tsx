@@ -1,76 +1,154 @@
-export default function LoginForm() {
-    return (
-      <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#09090B]">
-  
-        {/* Background Glow */}
-        <div className="absolute left-1/2 top-0 h-[500px] w-[500px] -translate-x-1/2 rounded-full bg-blue-600/10 blur-[160px]" />
-  
-        {/* Login Card */}
-        <div className="relative w-full max-w-md rounded-3xl border border-white/10 bg-white/[0.03] p-10 backdrop-blur-xl">
-  
-          <div className="mb-10 text-center">
-            <h1 className="text-5xl font-black tracking-wide text-white">
-              ATLAS
-            </h1>
-  
-            <p className="mt-3 text-sm uppercase tracking-[0.25em] text-blue-400">
-              Factory Operating System
-            </p>
-          </div>
-  
-          <form className="space-y-6">
-  
-            <div>
-              <label className="mb-2 block text-sm font-medium text-zinc-300">
-                Email
-              </label>
-  
-              <input
-                type="email"
-                placeholder="name@company.com"
-                className="w-full rounded-2xl border border-white/10 bg-black/30 px-5 py-4 text-white outline-none transition focus:border-blue-500"
-              />
-            </div>
-  
-            <div>
-              <label className="mb-2 block text-sm font-medium text-zinc-300">
-                Password
-              </label>
-  
-              <input
-                type="password"
-                placeholder="••••••••"
-                className="w-full rounded-2xl border border-white/10 bg-black/30 px-5 py-4 text-white outline-none transition focus:border-blue-500"
-              />
-            </div>
-  
-            <div className="flex items-center justify-between text-sm">
-  
-              <label className="flex items-center gap-2 text-zinc-400">
-                <input type="checkbox" />
-                Remember me
-              </label>
-  
-              <button
-                type="button"
-                className="text-blue-400 hover:text-blue-300"
-              >
-                Forgot password?
-              </button>
-  
-            </div>
-  
-            <button
-              type="submit"
-              className="mt-2 w-full rounded-2xl bg-blue-600 py-4 text-lg font-semibold text-white transition hover:bg-blue-500"
-            >
-              Sign In
-            </button>
-  
-          </form>
-  
-        </div>
-  
-      </main>
-    );
+"use client";
+
+import { useRouter } from "next/navigation";
+import { type FormEvent, useState } from "react";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
+
+type ApiError = {
+  message?: string | string[];
+};
+
+function getErrorMessage(payload: ApiError): string {
+  if (Array.isArray(payload.message)) {
+    return payload.message.join(" ");
   }
+
+  if (payload.message === "Invalid credentials") {
+    return "E-posta veya şifre hatalı.";
+  }
+
+  return payload.message ?? "Giriş yapılamadı. Bilgilerinizi kontrol edin.";
+}
+
+export default function LoginForm() {
+  const router = useRouter();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setIsSubmitting(true);
+
+    try {
+      const response = await apiFetch(`${API_BASE_URL}/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ email: email.trim(), password }),
+      });
+
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as ApiError;
+        setError(getErrorMessage(payload));
+        return;
+      }
+
+      const user = (await response.json()) as {
+        mustChangePassword?: boolean;
+      };
+
+      if (user.mustChangePassword) {
+        router.replace("/settings/account");
+        return;
+      }
+
+      const requestedRoute = new URLSearchParams(window.location.search).get(
+        "returnTo",
+      );
+      const safeRequestedRoute =
+        requestedRoute?.startsWith("/") &&
+        !requestedRoute.startsWith("//") &&
+        requestedRoute !== "/"
+          ? requestedRoute
+          : "/dashboard";
+
+      router.replace(safeRequestedRoute);
+    } catch {
+      setError(
+        "Sunucuya ulaşılamadı. Backend servisinin çalıştığını kontrol edin.",
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#09090B] px-4 py-10">
+      <div className="absolute left-1/2 top-0 h-[500px] w-[500px] -translate-x-1/2 rounded-full bg-blue-600/10 blur-[160px]" />
+
+      <section className="relative w-full max-w-md rounded-3xl border border-white/10 bg-white/[0.03] p-8 backdrop-blur-xl sm:p-10">
+        <div className="mb-10 text-center">
+          <h1 className="text-5xl font-black tracking-wide text-white">
+            ATLAS
+          </h1>
+          <p className="mt-3 text-sm uppercase tracking-[0.25em] text-blue-400">
+            Factory Operating System
+          </p>
+        </div>
+
+        <form className="space-y-6" onSubmit={handleSubmit}>
+          <div>
+            <label
+              className="mb-2 block text-sm font-medium text-zinc-300"
+              htmlFor="email"
+            >
+              Email
+            </label>
+            <input
+              autoComplete="username"
+              className="w-full rounded-2xl border border-white/10 bg-black/30 px-5 py-4 text-white outline-none transition focus:border-blue-500"
+              id="email"
+              name="email"
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="name@company.com"
+              required
+              type="email"
+              value={email}
+            />
+          </div>
+
+          <div>
+            <label
+              className="mb-2 block text-sm font-medium text-zinc-300"
+              htmlFor="password"
+            >
+              Password
+            </label>
+            <input
+              autoComplete="current-password"
+              className="w-full rounded-2xl border border-white/10 bg-black/30 px-5 py-4 text-white outline-none transition focus:border-blue-500"
+              id="password"
+              name="password"
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="••••••••"
+              required
+              type="password"
+              value={password}
+            />
+          </div>
+
+          {error && (
+            <p
+              aria-live="polite"
+              className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300"
+              role="alert"
+            >
+              {error}
+            </p>
+          )}
+
+          <button
+            className="mt-2 w-full rounded-2xl bg-blue-600 py-4 text-lg font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
+            disabled={isSubmitting}
+            type="submit"
+          >
+            {isSubmitting ? "Signing in…" : "Sign In"}
+          </button>
+        </form>
+      </section>
+    </main>
+  );
+}

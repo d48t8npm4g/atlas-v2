@@ -1,19 +1,30 @@
 import {
     Body,
+    BadRequestException,
     Controller,
     Delete,
-    Get,
     Param,
     Post,
+    Get,
+    UploadedFile,
+    UseInterceptors,
+    StreamableFile,
     Put,
+    UseGuards,
   } from "@nestjs/common";
+  import { FileInterceptor } from "@nestjs/platform-express";
+  import { createReadStream } from "node:fs";
+  import { UserRole } from "@prisma/client";
 
-  import { CoaStatus } from "@prisma/client";
-
+  import { JwtAuthGuard } from "../auth/jwt-auth.guard";
+  import { Roles } from "../auth/roles.decorator";
+  import { RolesGuard } from "../auth/roles.guard";
   import { CoaService } from "./coa.service";
   import { CreateCoaDto } from "./dto/create-coa.dto";
+  import { UpdateCoaStatusDto } from "./dto/update-coa-status.dto";
 
   @Controller("raw-materials/:rawMaterialId/coa")
+  @UseGuards(JwtAuthGuard, RolesGuard)
   export class CoaController {
     constructor(
       private readonly coaService: CoaService,
@@ -43,6 +54,7 @@ import {
     }
 
     @Post()
+    @Roles(UserRole.ADMIN, UserRole.OPERATOR)
     async create(
       @Param("rawMaterialId")
       rawMaterialId: string,
@@ -55,23 +67,58 @@ import {
       );
     }
 
+    @Post(":coaId/file")
+    @Roles(UserRole.ADMIN, UserRole.OPERATOR)
+    @UseInterceptors(
+      FileInterceptor("file", {
+        limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+        fileFilter: (_request, file, callback) => {
+          const allowed = ["application/pdf", "image/png", "image/jpeg"].includes(file.mimetype);
+          callback(allowed ? null : new BadRequestException("Choose a PDF, PNG, or JPEG file."), allowed);
+        },
+      }),
+    )
+    async uploadFile(
+      @Param("rawMaterialId") rawMaterialId: string,
+      @Param("coaId") coaId: string,
+      @UploadedFile() file?: { mimetype: string; buffer: Buffer },
+    ) {
+      if (!file) {
+        throw new BadRequestException("Select a file to upload.");
+      }
+      return this.coaService.uploadFile(rawMaterialId, coaId, file);
+    }
+
+    @Get(":coaId/file")
+    async downloadFile(
+      @Param("rawMaterialId") rawMaterialId: string,
+      @Param("coaId") coaId: string,
+    ) {
+      const file = await this.coaService.getFileForDownload(rawMaterialId, coaId);
+      return new StreamableFile(createReadStream(file.path), {
+        type: "application/octet-stream",
+        disposition: `attachment; filename="coa-document${file.extension}"`,
+      });
+    }
+
     @Put(":coaId/status")
+    @Roles(UserRole.ADMIN)
     async updateStatus(
       @Param("rawMaterialId")
       rawMaterialId: string,
       @Param("coaId")
       coaId: string,
-      @Body("status")
-      status: CoaStatus,
+      @Body() dto: UpdateCoaStatusDto,
     ) {
       return this.coaService.updateStatus(
         rawMaterialId,
         coaId,
-        status,
+        dto.status,
       );
     }
 
     @Delete(":coaId")
+    @Roles(UserRole.ADMIN)
     async remove(
       @Param("rawMaterialId")
       rawMaterialId: string,

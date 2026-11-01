@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -9,6 +10,7 @@ import {
 } from "@prisma/client";
 
 import { PrismaService } from "../prisma/prisma.service";
+import { isCoaExpired } from "../coa/coa-expiry";
 import { CreateProductionBatchDto } from "./dto/create-production-batch.dto";
 
 @Injectable()
@@ -92,6 +94,32 @@ export class ProductionBatchService {
   ) {
     const batch = await this.findOne(id);
 
+    if (batch.status === status) {
+      return batch;
+    }
+
+    const allowedTransitions: Record<
+      ProductionBatchStatus,
+      ProductionBatchStatus[]
+    > = {
+      [ProductionBatchStatus.PLANNED]: [
+        ProductionBatchStatus.IN_PROGRESS,
+        ProductionBatchStatus.CANCELLED,
+      ],
+      [ProductionBatchStatus.IN_PROGRESS]: [
+        ProductionBatchStatus.COMPLETED,
+        ProductionBatchStatus.CANCELLED,
+      ],
+      [ProductionBatchStatus.COMPLETED]: [],
+      [ProductionBatchStatus.CANCELLED]: [],
+    };
+
+    if (!allowedTransitions[batch.status].includes(status)) {
+      throw new BadRequestException(
+        `Production batch cannot transition from ${batch.status} to ${status}.`,
+      );
+    }
+
     if (
       status ===
       ProductionBatchStatus.COMPLETED
@@ -110,58 +138,30 @@ export class ProductionBatchService {
 
     const now = new Date();
 
-    let startedAt:
-      | Date
-      | null
-      | undefined;
-
-    let completedAt:
-      | Date
-      | null
-      | undefined;
-
-    if (
-      status ===
-      ProductionBatchStatus.IN_PROGRESS
-    ) {
-      startedAt =
-        batch.startedAt ?? now;
-    }
-
-    if (
-      status ===
-      ProductionBatchStatus.COMPLETED
-    ) {
-      startedAt =
-        batch.startedAt ?? now;
-
-      completedAt =
-        batch.completedAt ?? now;
-    }
-
-    if (
-      status ===
-      ProductionBatchStatus.CANCELLED
-    ) {
-      completedAt =
-        batch.completedAt ?? now;
-    }
-
-    return this.prisma.productionBatch.update({
+    const statusUpdate = await this.prisma.productionBatch.updateMany({
       where: {
         id,
+        status: batch.status,
       },
       data: {
         status,
-        startedAt,
-        completedAt,
-        ...(status ===
-        ProductionBatchStatus.COMPLETED
-          ? {
-              actualQuantity,
-            }
+        ...(status === ProductionBatchStatus.IN_PROGRESS
+          ? { startedAt: now }
+          : {}),
+        ...(status === ProductionBatchStatus.COMPLETED
+          ? { completedAt: now, actualQuantity }
           : {}),
       },
+    });
+
+    if (statusUpdate.count !== 1) {
+      throw new ConflictException(
+        "Production batch status changed concurrently. Refresh and retry.",
+      );
+    }
+
+    return this.prisma.productionBatch.findUnique({
+      where: { id },
     });
   }
 
@@ -207,9 +207,10 @@ export class ProductionBatchService {
         }
 
         const rawMaterial =
-          await tx.rawMaterial.findUnique({
+          await tx.rawMaterial.findFirst({
             where: {
               id: rawMaterialId,
+              archivedAt: null,
             },
           });
 
@@ -251,26 +252,87 @@ export class ProductionBatchService {
           );
         }
 
-        if (
-          rawMaterial.remaining <
-          quantityUsed
-        ) {
+        const latestCoa = await tx.coaDocument.findFirst({
+          where: { rawMaterialId },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: { expiryDate: true },
+        });
+        if (latestCoa && isCoaExpired(latestCoa.expiryDate)) {
           throw new BadRequestException(
-            `Insufficient stock. Available: ${rawMaterial.remaining} ${rawMaterial.unit}.`,
+            `Raw material ${rawMaterial.lotNo} cannot be used because its COA has expired.`,
           );
         }
 
-        if (
-          rawMaterial.unit !== unit
-        ) {
-          throw new BadRequestException(
-            `Unit mismatch. Raw material unit is ${rawMaterial.unit}, but ${unit} was provided.`,
+        const stockUpdate = await tx.rawMaterial.updateMany({
+          where: {
+            id: rawMaterialId,
+            archivedAt: null,
+            releaseStatus: "AVAILABLE",
+            unit,
+            remaining: {
+              gte: quantityUsed,
+            },
+          },
+          data: {
+            remaining: {
+              decrement: quantityUsed,
+            },
+          },
+        });
+
+        if (stockUpdate.count !== 1) {
+          const currentRawMaterial =
+            await tx.rawMaterial.findUnique({
+              where: {
+                id: rawMaterialId,
+              },
+            });
+
+          if (!currentRawMaterial) {
+            throw new NotFoundException(
+              "Raw material not found.",
+            );
+          }
+
+          if (currentRawMaterial.releaseStatus !== "AVAILABLE") {
+            throw new BadRequestException(
+              `Raw material ${currentRawMaterial.lotNo} cannot be used. Release status is ${currentRawMaterial.releaseStatus}.`,
+            );
+          }
+
+          if (currentRawMaterial.unit !== unit) {
+            throw new BadRequestException(
+              `Unit mismatch. Raw material unit is ${currentRawMaterial.unit}, but ${unit} was provided.`,
+            );
+          }
+
+          if (currentRawMaterial.remaining < quantityUsed) {
+            throw new BadRequestException(
+              `Insufficient stock. Available: ${currentRawMaterial.remaining} ${currentRawMaterial.unit}.`,
+            );
+          }
+
+          throw new ConflictException(
+            "Stock changed while adding this material. Refresh and retry.",
           );
         }
 
-        const newRemaining =
-          rawMaterial.remaining -
-          quantityUsed;
+        const updatedRawMaterial =
+          await tx.rawMaterial.findUnique({
+            where: {
+              id: rawMaterialId,
+            },
+          });
+
+        if (!updatedRawMaterial) {
+          throw new NotFoundException(
+            "Raw material not found.",
+          );
+        }
+
+        const previousRemaining =
+          updatedRawMaterial.remaining + quantityUsed;
+        const newRemaining = updatedRawMaterial.remaining;
 
         const material =
           await tx.productionBatchMaterial.create(
@@ -314,21 +376,11 @@ export class ProductionBatchService {
           },
         });
 
-        await tx.rawMaterial.update({
-          where: {
-            id: rawMaterialId,
-          },
-          data: {
-            remaining: newRemaining,
-          },
-        });
-
         return {
           ...material,
 
           stock: {
-            previousRemaining:
-              rawMaterial.remaining,
+            previousRemaining,
 
             used: quantityUsed,
 
@@ -400,10 +452,6 @@ export class ProductionBatchService {
           );
         }
 
-        const newRemaining =
-          rawMaterial.remaining +
-          material.quantityUsed;
-
         await tx.productionBatchMaterial.delete({
           where: {
             productionBatchId_rawMaterialId: {
@@ -429,14 +477,44 @@ export class ProductionBatchService {
           },
         });
 
-        await tx.rawMaterial.update({
+        const stockUpdate = await tx.rawMaterial.updateMany({
           where: {
             id: rawMaterialId,
+            archivedAt: null,
+            unit: material.unit,
+            remaining: {
+              lte: rawMaterial.quantity - material.quantityUsed,
+            },
           },
           data: {
-            remaining: newRemaining,
+            remaining: {
+              increment: material.quantityUsed,
+            },
           },
         });
+
+        if (stockUpdate.count !== 1) {
+          throw new ConflictException(
+            "Stock changed while restoring this material. Refresh and retry.",
+          );
+        }
+
+        const updatedRawMaterial =
+          await tx.rawMaterial.findUnique({
+            where: {
+              id: rawMaterialId,
+            },
+          });
+
+        if (!updatedRawMaterial) {
+          throw new NotFoundException(
+            "Raw material not found.",
+          );
+        }
+
+        const newRemaining = updatedRawMaterial.remaining;
+        const previousRemaining =
+          newRemaining - material.quantityUsed;
 
         return {
           success: true,
@@ -445,8 +523,7 @@ export class ProductionBatchService {
             "Raw material removed from production batch and stock restored.",
 
           stock: {
-            previousRemaining:
-              rawMaterial.remaining,
+            previousRemaining,
 
             restored:
               material.quantityUsed,

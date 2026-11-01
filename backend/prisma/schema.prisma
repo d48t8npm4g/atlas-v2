@@ -15,16 +15,20 @@ model RawMaterial {
   warehouse        String
   quantity         Float
   remaining        Float
+  reserved         Float                     @default(0)
   unit             String
   coaStatus        CoaStatus
   analysisStatus   AnalysisStatus
   createdAt        DateTime                  @default(now())
   updatedAt        DateTime                  @updatedAt
+  archivedAt       DateTime?
   releaseStatus    MaterialReleaseStatus     @default(QUARANTINE)
   coaDocuments     CoaDocument[]
   analyses         LabAnalysis[]
   productionUsages ProductionBatchMaterial[]
   stockMovements   StockMovement[]
+
+  @@index([archivedAt])
 }
 
 model CoaDocument {
@@ -38,7 +42,7 @@ model CoaDocument {
   status        CoaStatus   @default(PENDING)
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
-  rawMaterial   RawMaterial @relation(fields: [rawMaterialId], references: [id], onDelete: Cascade)
+  rawMaterial   RawMaterial @relation(fields: [rawMaterialId], references: [id], onDelete: Restrict)
 
   @@index([rawMaterialId])
 }
@@ -56,7 +60,7 @@ model LabAnalysis {
   results       Json?
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
-  rawMaterial   RawMaterial    @relation(fields: [rawMaterialId], references: [id], onDelete: Cascade)
+  rawMaterial   RawMaterial    @relation(fields: [rawMaterialId], references: [id], onDelete: Restrict)
 
   @@index([rawMaterialId])
 }
@@ -72,7 +76,7 @@ model StockMovement {
   notes         String?
   movementDate  DateTime          @default(now())
   createdAt     DateTime          @default(now())
-  rawMaterial   RawMaterial       @relation(fields: [rawMaterialId], references: [id], onDelete: Cascade)
+  rawMaterial   RawMaterial       @relation(fields: [rawMaterialId], references: [id], onDelete: Restrict)
 
   @@index([rawMaterialId])
   @@index([movementDate])
@@ -103,7 +107,7 @@ model ProductionBatchMaterial {
   unit              String
   createdAt         DateTime        @default(now())
   productionBatch   ProductionBatch @relation(fields: [productionBatchId], references: [id], onDelete: Cascade)
-  rawMaterial       RawMaterial     @relation(fields: [rawMaterialId], references: [id], onDelete: Cascade)
+  rawMaterial       RawMaterial     @relation(fields: [rawMaterialId], references: [id], onDelete: Restrict)
 
   @@unique([productionBatchId, rawMaterialId])
   @@index([productionBatchId])
@@ -150,15 +154,44 @@ enum UserRole {
 }
 
 model User {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  passwordHash String
-  name         String?
-  role         UserRole @default(OPERATOR)
-  isActive     Boolean  @default(true)
-  lastLoginAt  DateTime?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                 String     @id @default(uuid())
+  email              String     @unique
+  passwordHash       String
+  mustChangePassword Boolean    @default(false)
+  authVersion        Int        @default(0)
+  name               String?
+  role               UserRole   @default(OPERATOR)
+  isActive           Boolean    @default(true)
+  lastLoginAt        DateTime?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+  auditLogs          AuditLog[]
 
   @@index([email])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String?
+  before     Json?
+  after      Json?
+  createdAt  DateTime @default(now())
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId, createdAt])
+  @@index([actorId, createdAt])
+}
+
+model LoginAttemptBucket {
+  key             String    @id
+  failures        Int       @default(0)
+  windowStartedAt DateTime  @default(now())
+  lockedUntil     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([lockedUntil])
 }

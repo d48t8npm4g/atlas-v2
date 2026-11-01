@@ -1,8 +1,20 @@
-import { Body, Controller, Get, Param, Post } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  UseGuards,
+} from "@nestjs/common";
+import { UserRole } from "@prisma/client";
+import { JwtAuthGuard } from "../auth/jwt-auth.guard";
+import { Roles } from "../auth/roles.decorator";
+import { RolesGuard } from "../auth/roles.guard";
 import { StockMovementService } from "./stock-movement.service";
-import { StockMovementType } from "@prisma/client";
+import { CreateStockMovementDto } from "./dto/create-stock-movement.dto";
 
 @Controller("raw-materials/:rawMaterialId/stock-movements")
+@UseGuards(JwtAuthGuard, RolesGuard)
 export class StockMovementController {
   constructor(
     private readonly stockMovementService: StockMovementService,
@@ -18,28 +30,20 @@ export class StockMovementController {
   }
 
   @Post()
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
   create(
     @Param("rawMaterialId") rawMaterialId: string,
-    @Body()
-    body: {
-      type: StockMovementType;
-      quantity: number;
-      unit: string;
-      referenceNo?: string;
-      reason?: string;
-      notes?: string;
-      movementDate?: string;
-    },
+    @Body() body: CreateStockMovementDto,
   ) {
     return this.stockMovementService.create(
       rawMaterialId,
       {
         type: body.type,
-        quantity: Number(body.quantity),
+        quantity: body.quantity,
         unit: body.unit,
-        referenceNo: body.referenceNo,
-        reason: body.reason,
-        notes: body.notes,
+        referenceNo: body.referenceNo ?? undefined,
+        reason: body.reason ?? undefined,
+        notes: body.notes ?? undefined,
         movementDate: body.movementDate
           ? new Date(body.movementDate)
           : undefined,

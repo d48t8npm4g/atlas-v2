@@ -10,6 +10,7 @@ import {
   createCoa,
   deleteCoa,
   getCoas,
+  uploadCoaFile,
   updateCoaStatus,
 } from "../services/coaService";
 import {
@@ -23,6 +24,8 @@ import {
   updateAnalysisStatus,
 } from "../services/analysisService";
 import { RawMaterial } from "../types";
+import { useCurrentUser } from "@/lib/useCurrentUser";
+import { API_BASE_URL } from "@/lib/api";
 
 function coaVariant(status: string) {
   switch (status) {
@@ -58,6 +61,40 @@ function analysisVariant(status: string) {
 
 function formatStatus(status: string) {
   return status.replace(/_/g, " ");
+}
+
+function coaExpiryNotice(expiryDate: string | null) {
+  if (!expiryDate) return null;
+
+  const [year, month, day] = expiryDate.slice(0, 10).split("-").map(Number);
+  const expiryDay = Date.UTC(year, month - 1, day);
+  const now = new Date();
+  const todayDay = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const daysRemaining = Math.round((expiryDay - todayDay) / 86_400_000);
+
+  if (daysRemaining < 0) {
+    const daysExpired = Math.abs(daysRemaining);
+    return {
+      label: `Expired ${daysExpired} day${daysExpired === 1 ? "" : "s"} ago`,
+      className: "border-red-500/30 bg-red-500/10 text-red-300",
+    };
+  }
+
+  if (daysRemaining === 0) {
+    return {
+      label: "Expires today",
+      className: "border-red-500/30 bg-red-500/10 text-red-300",
+    };
+  }
+
+  if (daysRemaining <= 30) {
+    return {
+      label: `Expires in ${daysRemaining} day${daysRemaining === 1 ? "" : "s"}`,
+      className: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+    };
+  }
+
+  return null;
 }
 
 function formatDate(date: string | null) {
@@ -127,6 +164,10 @@ function CoaCard({
   actionLoading,
   onStatusChange,
   onDelete,
+  canWrite,
+  isAdmin,
+  rawMaterialId,
+  onUploadFile,
 }: {
   coa: CoaDocument;
   actionLoading: boolean;
@@ -134,7 +175,13 @@ function CoaCard({
     status: "PENDING" | "APPROVED" | "REJECTED",
   ) => void;
   onDelete: () => void;
+  canWrite: boolean;
+  isAdmin: boolean;
+  rawMaterialId: string;
+  onUploadFile: (file: File) => void;
 }) {
+  const expiryNotice = coaExpiryNotice(coa.expiryDate);
+
   return (
     <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-5">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -161,7 +208,7 @@ function CoaCard({
             {formatStatus(coa.status)}
           </span>
 
-          <select
+          {isAdmin && <select
             value={coa.status}
             disabled={actionLoading}
             onChange={(event) =>
@@ -177,16 +224,16 @@ function CoaCard({
             <option value="PENDING">Pending</option>
             <option value="APPROVED">Approved</option>
             <option value="REJECTED">Rejected</option>
-          </select>
+          </select>}
 
-          <button
+          {isAdmin && <button
             type="button"
             disabled={actionLoading}
             onClick={onDelete}
             className="rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-1.5 text-xs font-medium text-red-400 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {actionLoading ? "Working..." : "Delete"}
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -212,6 +259,15 @@ function CoaCard({
         </div>
       </div>
 
+      {expiryNotice && (
+        <p
+          role="status"
+          className={`mt-4 rounded-lg border px-3 py-2 text-xs font-medium ${expiryNotice.className}`}
+        >
+          {expiryNotice.label}
+        </p>
+      )}
+
       <div className="mt-4 flex items-center justify-between border-t border-zinc-800 pt-4">
         <div>
           <p className="text-[10px] uppercase tracking-wider text-zinc-600">
@@ -225,17 +281,35 @@ function CoaCard({
 
         {coa.fileUrl ? (
           <a
-            href={coa.fileUrl}
+            href={coa.fileUrl.startsWith("local:")
+              ? `${API_BASE_URL}/raw-materials/${rawMaterialId}/coa/${coa.id}/file`
+              : coa.fileUrl}
             target="_blank"
             rel="noreferrer"
             className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 transition hover:border-zinc-500 hover:text-white"
           >
-            View Document
+            Download Document
           </a>
         ) : (
           <span className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-zinc-600">
             No File
           </span>
+        )}
+        {canWrite && (
+          <label className="cursor-pointer rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 transition hover:border-amber-500 hover:text-amber-300">
+            {actionLoading ? "Uploading…" : coa.fileUrl ? "Replace File" : "Upload File"}
+            <input
+              accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+              className="sr-only"
+              disabled={actionLoading}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                if (file) onUploadFile(file);
+                event.currentTarget.value = "";
+              }}
+              type="file"
+            />
+          </label>
         )}
       </div>
     </div>
@@ -248,12 +322,16 @@ function AnalysisCard({
   onStatusChange,
   onEdit,
   onDelete,
+  canWrite,
+  isAdmin,
 }: {
   analysis: LabAnalysis;
   actionLoading: boolean;
   onStatusChange: (status: AnalysisStatus) => void;
   onEdit: () => void;
   onDelete: () => void;
+  canWrite: boolean;
+  isAdmin: boolean;
 }) {
   return (
     <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-5">
@@ -282,7 +360,7 @@ function AnalysisCard({
             {formatStatus(analysis.status)}
           </span>
 
-          <select
+          {canWrite && <select
             value={analysis.status}
             disabled={actionLoading}
             onChange={(event) =>
@@ -293,25 +371,25 @@ function AnalysisCard({
             <option value="WAITING">Waiting</option>
             <option value="IN_PROGRESS">In Progress</option>
             <option value="COMPLETED">Completed</option>
-          </select>
+          </select>}
 
-          <button
+          {canWrite && <button
             type="button"
             disabled={actionLoading}
             onClick={onEdit}
             className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-amber-500 hover:text-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Edit
-          </button>
+          </button>}
 
-          <button
+          {isAdmin && <button
             type="button"
             disabled={actionLoading}
             onClick={onDelete}
             className="rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-1.5 text-xs font-medium text-red-400 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {actionLoading ? "Working..." : "Delete"}
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -386,6 +464,7 @@ function AnalysisCard({
 }
 
 export default function RawMaterialDetailPage() {
+  const { canWrite, isAdmin } = useCurrentUser();
   const params = useParams();
   const router = useRouter();
 
@@ -400,11 +479,14 @@ export default function RawMaterialDetailPage() {
   const [coas, setCoas] = useState<CoaDocument[]>([]);
   const [coaLoading, setCoaLoading] = useState(true);
   const [coaError, setCoaError] = useState("");
+  const [coaUploadError, setCoaUploadError] = useState("");
 
   const [showCoaForm, setShowCoaForm] = useState(false);
   const [coaSubmitting, setCoaSubmitting] = useState(false);
   const [coaActionId, setCoaActionId] = useState<string | null>(null);
   const [coaFormError, setCoaFormError] = useState("");
+  const [coaFile, setCoaFile] = useState<File | null>(null);
+  const [coaFileError, setCoaFileError] = useState("");
 
   const [coaForm, setCoaForm] = useState({
     documentName: "",
@@ -542,6 +624,11 @@ export default function RawMaterialDetailPage() {
   async function handleCreateCoa(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
+    if (coaFileError) {
+      setCoaFormError(coaFileError);
+      return;
+    }
+
     if (!coaForm.documentName.trim() || !coaForm.documentNo.trim()) {
       setCoaFormError("Document name and document number are required.");
       return;
@@ -561,6 +648,19 @@ export default function RawMaterialDetailPage() {
 
       setCoas((current) => [created, ...current]);
 
+      if (coaFile) {
+        try {
+          const uploaded = await uploadCoaFile(id, created.id, coaFile);
+          setCoas((current) => current.map((coa) => coa.id === uploaded.id ? uploaded : coa));
+          setCoaUploadError("");
+        } catch (uploadError) {
+          const message = uploadError instanceof Error
+            ? uploadError.message
+            : "Attachment upload failed.";
+          setCoaUploadError(`COA was saved, but its file was not uploaded: ${message}`);
+        }
+      }
+
       setCoaForm({
         documentName: "",
         documentNo: "",
@@ -568,6 +668,8 @@ export default function RawMaterialDetailPage() {
         expiryDate: "",
         fileUrl: "",
       });
+      setCoaFile(null);
+      setCoaFileError("");
 
       setShowCoaForm(false);
     } catch (err) {
@@ -577,6 +679,20 @@ export default function RawMaterialDetailPage() {
       );
     } finally {
       setCoaSubmitting(false);
+    }
+  }
+
+  async function handleUploadCoaFile(coaId: string, file: File) {
+    setCoaActionId(coaId);
+    setCoaUploadError("");
+    try {
+      const updated = await uploadCoaFile(id, coaId, file);
+      setCoas((current) => current.map((coa) => coa.id === updated.id ? updated : coa));
+      setCoaUploadError("");
+    } catch (uploadError) {
+      setCoaUploadError(uploadError instanceof Error ? uploadError.message : "COA file could not be uploaded.");
+    } finally {
+      setCoaActionId(null);
     }
   }
 
@@ -914,12 +1030,12 @@ export default function RawMaterialDetailPage() {
                 ← Back
               </Link>
 
-              <Link
+              {canWrite && <Link
                 href={`/raw-materials/${material.id}/edit`}
                 className="rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-black transition hover:bg-amber-400"
               >
                 Edit Material
-              </Link>
+              </Link>}
             </div>
           </div>
 
@@ -1056,7 +1172,7 @@ export default function RawMaterialDetailPage() {
                 </span>
               )}
 
-              <button
+              {canWrite && <button
                 type="button"
                 onClick={() => {
                   setShowCoaForm((current) => !current);
@@ -1065,11 +1181,11 @@ export default function RawMaterialDetailPage() {
                 className="rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-black transition hover:bg-amber-400"
               >
                 {showCoaForm ? "Cancel" : "+ Add COA"}
-              </button>
+              </button>}
             </div>
           </div>
 
-          {showCoaForm && (
+          {showCoaForm && canWrite && (
             <form
               onSubmit={handleCreateCoa}
               className="mt-6 rounded-xl border border-amber-500/20 bg-amber-500/5 p-5"
@@ -1177,6 +1293,33 @@ export default function RawMaterialDetailPage() {
                     className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-zinc-200 outline-none transition placeholder:text-zinc-700 focus:border-amber-500"
                   />
                 </label>
+
+                <label className="block md:col-span-2">
+                  <span className="mb-2 block text-xs font-medium text-zinc-500">
+                    Upload file (PDF, PNG, or JPEG; max 10 MB)
+                  </span>
+                  <input
+                    accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-zinc-300 file:mr-4 file:rounded-lg file:border-0 file:bg-zinc-800 file:px-3 file:py-2 file:text-xs file:text-zinc-200"
+                    disabled={coaSubmitting}
+                    onChange={(event) => {
+                      const selectedFile = event.currentTarget.files?.[0] ?? null;
+                      if (selectedFile && selectedFile.size > 10 * 1024 * 1024) {
+                        setCoaFileError("The selected file exceeds the 10 MB limit.");
+                        setCoaFormError("The selected file exceeds the 10 MB limit.");
+                        setCoaFile(null);
+                      } else {
+                        setCoaFileError("");
+                        setCoaFormError("");
+                        setCoaFile(selectedFile);
+                      }
+                    }}
+                    type="file"
+                  />
+                  {coaFile && (
+                    <span className="mt-2 block text-xs text-zinc-500">{coaFile.name}</span>
+                  )}
+                </label>
               </div>
 
               <div className="mt-5 flex justify-end">
@@ -1189,6 +1332,15 @@ export default function RawMaterialDetailPage() {
                 </button>
               </div>
             </form>
+          )}
+
+          {coaUploadError && (
+            <p
+              className="mt-5 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300"
+              role="alert"
+            >
+              {coaUploadError}
+            </p>
           )}
 
           {coaLoading ? (
@@ -1232,6 +1384,10 @@ export default function RawMaterialDetailPage() {
                   key={coa.id}
                   coa={coa}
                   actionLoading={coaActionId === coa.id}
+                  canWrite={canWrite}
+                  isAdmin={isAdmin}
+                  rawMaterialId={id}
+                  onUploadFile={(file) => handleUploadCoaFile(coa.id, file)}
                   onStatusChange={(status) =>
                     handleCoaStatusChange(coa.id, status)
                   }
@@ -1342,7 +1498,7 @@ export default function RawMaterialDetailPage() {
                 </span>
               )}
 
-              <button
+              {canWrite && <button
                 type="button"
                 onClick={() => {
                   if (showAnalysisForm) {
@@ -1358,11 +1514,11 @@ export default function RawMaterialDetailPage() {
                 {showAnalysisForm
                   ? "Cancel"
                   : "+ Add Analysis"}
-              </button>
+              </button>}
             </div>
           </div>
 
-          {showAnalysisForm && (
+          {showAnalysisForm && canWrite && (
             <form
               onSubmit={handleSaveAnalysis}
               className="mt-6 rounded-xl border border-amber-500/20 bg-amber-500/5 p-5"
@@ -1379,7 +1535,7 @@ export default function RawMaterialDetailPage() {
                 </p>
               </div>
 
-              {analysisFormError && (
+          {analysisFormError && canWrite && (
                 <div className="mb-4 rounded-lg border border-red-500/20 bg-red-500/5 p-3 text-xs text-red-400">
                   {analysisFormError}
                 </div>
@@ -1545,6 +1701,8 @@ export default function RawMaterialDetailPage() {
                   key={analysis.id}
                   analysis={analysis}
                   actionLoading={analysisActionId === analysis.id}
+                  canWrite={canWrite}
+                  isAdmin={isAdmin}
                   onStatusChange={(status) =>
                     handleAnalysisStatusChange(analysis.id, status)
                   }

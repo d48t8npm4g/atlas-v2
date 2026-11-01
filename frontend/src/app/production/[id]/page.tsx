@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
+import { useCurrentUser } from "@/lib/useCurrentUser";
 
 type ProductionBatchStatus =
   | "PLANNED"
@@ -58,7 +60,7 @@ interface RawMaterial {
   releaseStatus: string;
 }
 
-const API_URL = "http://localhost:3001";
+const API_URL = API_BASE_URL;
 
 function getStatusClass(status: ProductionBatchStatus) {
   switch (status) {
@@ -83,6 +85,7 @@ function formatStatus(status: ProductionBatchStatus) {
 export default function ProductionBatchDetailPage() {
   const params = useParams();
   const router = useRouter();
+  const { canWrite, isAdmin } = useCurrentUser();
 
   const id = params.id as string;
 
@@ -112,7 +115,7 @@ export default function ProductionBatchDetailPage() {
       setLoading(true);
       setError(null);
 
-      const response = await fetch(
+      const response = await apiFetch(
         API_URL + "/production-batches/" + id,
         {
           cache: "no-store",
@@ -142,7 +145,7 @@ export default function ProductionBatchDetailPage() {
       setLoadingMaterials(true);
       setMaterialError(null);
 
-      const response = await fetch(
+      const response = await apiFetch(
         API_URL + "/raw-materials",
         {
           cache: "no-store",
@@ -188,7 +191,7 @@ export default function ProductionBatchDetailPage() {
 
     async function load() {
       try {
-        const response = await fetch(
+        const response = await apiFetch(
           API_URL + "/production-batches/" + id,
           {
             cache: "no-store",
@@ -240,7 +243,7 @@ export default function ProductionBatchDetailPage() {
       setUpdatingStatus(true);
       setError(null);
 
-      const response = await fetch(
+      const response = await apiFetch(
         API_URL + "/production-batches/" + batch.id + "/status",
         {
           method: "PUT",
@@ -334,7 +337,7 @@ export default function ProductionBatchDetailPage() {
     try {
       setAddingMaterial(true);
 
-      const response = await fetch(
+      const response = await apiFetch(
         API_URL +
           "/production-batches/" +
           batch.id +
@@ -403,7 +406,7 @@ export default function ProductionBatchDetailPage() {
       setMaterialError(null);
       setMaterialSuccess("");
 
-      const response = await fetch(
+      const response = await apiFetch(
         API_URL +
           "/production-batches/" +
           batch.id +
@@ -477,7 +480,7 @@ export default function ProductionBatchDetailPage() {
       setUpdatingStatus(true);
       setError(null);
 
-      const response = await fetch(
+      const response = await apiFetch(
         API_URL + "/production-batches/" + batch.id + "/status",
         {
           method: "PUT",
@@ -554,8 +557,8 @@ export default function ProductionBatchDetailPage() {
   }
 
   const canAddMaterial =
-    batch.status === "PLANNED" ||
-    batch.status === "IN_PROGRESS";
+    canWrite &&
+    (batch.status === "PLANNED" || batch.status === "IN_PROGRESS");
 
   return (
     <div className="text-white">
@@ -597,7 +600,7 @@ export default function ProductionBatchDetailPage() {
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          {canWrite && <div className="flex flex-wrap gap-2">
 
             {/* START PRODUCTION */}
             {batch.status === "PLANNED" && (
@@ -637,7 +640,7 @@ export default function ProductionBatchDetailPage() {
                   Cancel
                 </button>
               )}
-          </div>
+          </div>}
         </div>
 
         {/* ERROR */}
@@ -648,7 +651,7 @@ export default function ProductionBatchDetailPage() {
         )}
 
         {/* COMPLETE BATCH FORM */}
-        {showCompleteBatch && batch.status === "IN_PROGRESS" && (
+        {canWrite && showCompleteBatch && batch.status === "IN_PROGRESS" && (
           <div className="mb-6 rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-6">
             <div className="mb-5">
               <h2 className="text-lg font-semibold text-white">
@@ -1047,7 +1050,7 @@ export default function ProductionBatchDetailPage() {
                       </td>
 
                       <td className="px-6 py-5 text-right">
-                        {canAddMaterial && (
+                        {isAdmin && (
                           <button
                             type="button"
                             onClick={() => removeMaterial(material.id)}

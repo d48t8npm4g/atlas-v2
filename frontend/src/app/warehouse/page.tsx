@@ -11,7 +11,7 @@ import {
 import {
   StockMovement,
   StockMovementType,
-  getStockMovements,
+  getRecentStockMovements,
 } from "@/app/raw-materials/services/stockMovementService";
 import { RawMaterial, ReleaseStatus } from "@/app/raw-materials/types";
 
@@ -35,10 +35,9 @@ const MOVEMENT_TYPE_STYLES: Record<StockMovementType, string> = {
   RELEASE: "border-violet-500/30 bg-violet-500/10 text-violet-400",
 };
 
-interface RecentMovement extends StockMovement {
-  lotNo: string;
-  materialName: string;
-}
+type RecentMovement = StockMovement & {
+  rawMaterial: { id: string; lotNo: string; name: string };
+};
 
 function releaseVariant(status?: ReleaseStatus) {
   switch (status) {
@@ -83,7 +82,6 @@ export default function WarehousePage() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [movementsError, setMovementsError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
@@ -93,14 +91,14 @@ export default function WarehousePage() {
       try {
         setLoading(true);
         setError(null);
-        setMovementsError(null);
 
-        const [stats, materialsResponse] = await Promise.all([
+        const [stats, materialsResponse, movements] = await Promise.all([
           getRawMaterialDashboardStats(),
           getRawMaterialsPaginated({
             page: 1,
             limit: MATERIAL_PAGE_LIMIT,
           }),
+          getRecentStockMovements(RECENT_MOVEMENT_LIMIT),
         ]);
 
         if (cancelled) {
@@ -113,48 +111,7 @@ export default function WarehousePage() {
         setLowStockCount(stats.lowStock);
         setMaterials(loadedMaterials);
 
-        const movementResults = await Promise.allSettled(
-          loadedMaterials.map(async (material) => {
-            const movements = await getStockMovements(material.id);
-
-            return movements.map((movement) => ({
-              ...movement,
-              lotNo: material.lotNo,
-              materialName: material.name,
-            }));
-          }),
-        );
-
-        if (cancelled) {
-          return;
-        }
-
-        const merged: RecentMovement[] = [];
-        let failedCount = 0;
-
-        for (const result of movementResults) {
-          if (result.status === "fulfilled") {
-            merged.push(...result.value);
-          } else {
-            failedCount += 1;
-          }
-        }
-
-        merged.sort(
-          (a, b) =>
-            new Date(b.movementDate).getTime() -
-            new Date(a.movementDate).getTime(),
-        );
-
-        setRecentMovements(merged.slice(0, RECENT_MOVEMENT_LIMIT));
-
-        if (failedCount > 0 && merged.length === 0) {
-          setMovementsError("Stock movements could not be loaded.");
-        } else if (failedCount > 0) {
-          setMovementsError(
-            "Some stock movements could not be loaded.",
-          );
-        }
+        setRecentMovements(movements);
       } catch (err) {
         if (cancelled) {
           return;
@@ -441,7 +398,7 @@ export default function WarehousePage() {
             <div className="border-b border-zinc-800 px-6 py-5">
               <p className="text-lg font-semibold">Recent stock movements</p>
               <p className="mt-1 text-sm text-zinc-500">
-                Latest movements across loaded lots, newest first.
+                Latest movements across active lots, newest first.
               </p>
             </div>
 
@@ -449,22 +406,12 @@ export default function WarehousePage() {
               <p className="px-6 py-12 text-center text-sm text-zinc-500">
                 Loading stock movements...
               </p>
-            ) : movementsError && recentMovements.length === 0 ? (
-              <p className="px-6 py-12 text-center text-sm text-red-400">
-                {movementsError}
-              </p>
             ) : recentMovements.length === 0 ? (
               <p className="px-6 py-12 text-center text-sm text-zinc-500">
                 No stock movements recorded yet.
               </p>
             ) : (
               <>
-                {movementsError ? (
-                  <p className="border-b border-zinc-800 px-6 py-3 text-xs text-amber-400">
-                    {movementsError}
-                  </p>
-                ) : null}
-
                 <div className="hidden overflow-x-auto md:block">
                   <table className="w-full min-w-[800px]">
                     <thead>
@@ -501,10 +448,10 @@ export default function WarehousePage() {
                               className="block"
                             >
                               <p className="font-mono text-sm text-amber-400">
-                                {movement.lotNo}
+                                {movement.rawMaterial.lotNo}
                               </p>
                               <p className="mt-1 text-xs text-zinc-500">
-                                {movement.materialName}
+                                {movement.rawMaterial.name}
                               </p>
                             </Link>
                           </td>
@@ -545,10 +492,10 @@ export default function WarehousePage() {
                         </span>
                       </div>
                       <p className="mt-3 font-mono text-sm text-amber-400">
-                        {movement.lotNo}
+                        {movement.rawMaterial.lotNo}
                       </p>
                       <p className="text-sm text-zinc-300">
-                        {movement.materialName}
+                        {movement.rawMaterial.name}
                       </p>
                       <p className="mt-2 text-sm text-zinc-200">
                         {movement.quantity} {movement.unit}

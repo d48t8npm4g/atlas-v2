@@ -4,31 +4,17 @@ import {
 } from "@nestjs/common";
 
 import {
-  Prisma,
   AnalysisStatus,
   CoaStatus,
   MaterialReleaseStatus,
+  Prisma,
 } from "@prisma/client";
 
 import { PrismaService } from "../prisma/prisma.service";
-
-interface CreateAnalysisDto {
-  analysisNo?: string;
-  laboratory?: string;
-  analyst?: string;
-  analysisDate?: string;
-  resultSummary?: string;
-  results?: Prisma.InputJsonValue;
-}
-
-interface UpdateAnalysisDto {
-  analysisNo?: string;
-  laboratory?: string;
-  analyst?: string;
-  analysisDate?: string;
-  resultSummary?: string;
-  results?: Prisma.InputJsonValue;
-}
+import {
+  CreateAnalysisDto,
+  UpdateAnalysisDto,
+} from "./dto/analysis.dto";
 
 @Injectable()
 export class AnalysisService {
@@ -73,32 +59,25 @@ export class AnalysisService {
   ) {
     await this.ensureRawMaterialExists(rawMaterialId);
 
-    const analysis = await this.prisma.labAnalysis.create({
-      data: {
-        rawMaterialId,
-        analysisNo: dto.analysisNo || null,
-        laboratory: dto.laboratory || null,
-        analyst: dto.analyst || null,
-        analysisDate: dto.analysisDate
-          ? new Date(dto.analysisDate)
-          : null,
-        resultSummary: dto.resultSummary || null,
-        results: dto.results ?? undefined,
-        status: AnalysisStatus.WAITING,
-      },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      const analysis = await tx.labAnalysis.create({
+        data: {
+          rawMaterialId,
+          analysisNo: dto.analysisNo || null,
+          laboratory: dto.laboratory || null,
+          analyst: dto.analyst || null,
+          analysisDate: dto.analysisDate
+            ? new Date(dto.analysisDate)
+            : null,
+          resultSummary: dto.resultSummary || null,
+          results: dto.results ?? undefined,
+          status: AnalysisStatus.WAITING,
+        },
+      });
 
-    await this.prisma.rawMaterial.update({
-      where: {
-        id: rawMaterialId,
-      },
-      data: {
-        analysisStatus: AnalysisStatus.WAITING,
-        releaseStatus: MaterialReleaseStatus.QUARANTINE,
-      },
+      await this.syncRawMaterialStatus(tx, rawMaterialId);
+      return analysis;
     });
-
-    return analysis;
   }
 
   async update(
@@ -155,69 +134,23 @@ export class AnalysisService {
   ) {
     await this.findOne(rawMaterialId, analysisId);
 
-    const completedAt =
-      status === AnalysisStatus.COMPLETED
-        ? new Date()
-        : null;
-
-    const rawMaterial =
-      await this.prisma.rawMaterial.findUnique({
-        where: {
-          id: rawMaterialId,
-        },
-        select: {
-          coaStatus: true,
-        },
-      });
-
-    if (!rawMaterial) {
-      throw new NotFoundException(
-        "Raw material not found",
-      );
-    }
-
-    let releaseStatus: MaterialReleaseStatus;
-
-    if (
-      rawMaterial.coaStatus === CoaStatus.REJECTED
-    ) {
-      releaseStatus =
-        MaterialReleaseStatus.REJECTED;
-    } else if (
-      rawMaterial.coaStatus === CoaStatus.APPROVED &&
-      status === AnalysisStatus.COMPLETED
-    ) {
-      releaseStatus =
-        MaterialReleaseStatus.AVAILABLE;
-    } else {
-      releaseStatus =
-        MaterialReleaseStatus.QUARANTINE;
-    }
-
-    const [analysis] =
-      await this.prisma.$transaction([
-        this.prisma.labAnalysis.update({
+    return this.prisma.$transaction(async (tx) => {
+      const analysis = await tx.labAnalysis.update({
           where: {
             id: analysisId,
           },
           data: {
             status,
-            completedAt,
+            completedAt:
+              status === AnalysisStatus.COMPLETED
+                ? new Date()
+                : null,
           },
-        }),
+        });
 
-        this.prisma.rawMaterial.update({
-          where: {
-            id: rawMaterialId,
-          },
-          data: {
-            analysisStatus: status,
-            releaseStatus,
-          },
-        }),
-      ]);
-
-    return analysis;
+      await this.syncRawMaterialStatus(tx, rawMaterialId);
+      return analysis;
+    });
   }
 
   async remove(
@@ -229,68 +162,14 @@ export class AnalysisService {
       analysisId,
     );
 
-    await this.prisma.labAnalysis.delete({
-      where: {
-        id: analysisId,
-      },
-    });
-
-    const remainingAnalyses =
-      await this.prisma.labAnalysis.findMany({
+    await this.prisma.$transaction(async (tx) => {
+      await tx.labAnalysis.delete({
         where: {
-          rawMaterialId,
-        },
-        orderBy: {
-          createdAt: "desc",
+          id: analysisId,
         },
       });
 
-    const latestAnalysis =
-      remainingAnalyses[0];
-
-    const rawMaterial =
-      await this.prisma.rawMaterial.findUnique({
-        where: {
-          id: rawMaterialId,
-        },
-        select: {
-          coaStatus: true,
-        },
-      });
-
-    const analysisStatus =
-      latestAnalysis?.status ??
-      AnalysisStatus.WAITING;
-
-    let releaseStatus: MaterialReleaseStatus;
-
-    if (
-      rawMaterial?.coaStatus ===
-      CoaStatus.REJECTED
-    ) {
-      releaseStatus =
-        MaterialReleaseStatus.REJECTED;
-    } else if (
-      rawMaterial?.coaStatus ===
-        CoaStatus.APPROVED &&
-      analysisStatus ===
-        AnalysisStatus.COMPLETED
-    ) {
-      releaseStatus =
-        MaterialReleaseStatus.AVAILABLE;
-    } else {
-      releaseStatus =
-        MaterialReleaseStatus.QUARANTINE;
-    }
-
-    await this.prisma.rawMaterial.update({
-      where: {
-        id: rawMaterialId,
-      },
-      data: {
-        analysisStatus,
-        releaseStatus,
-      },
+      await this.syncRawMaterialStatus(tx, rawMaterialId);
     });
 
     return {
@@ -299,13 +178,71 @@ export class AnalysisService {
     };
   }
 
+  private async syncRawMaterialStatus(
+    tx: Prisma.TransactionClient,
+    rawMaterialId: string,
+  ): Promise<void> {
+    const [latestAnalysis, rawMaterial] = await Promise.all([
+      tx.labAnalysis.findFirst({
+        where: {
+          rawMaterialId,
+        },
+        orderBy: [
+          { createdAt: "desc" },
+          { id: "desc" },
+        ],
+        select: {
+          status: true,
+        },
+      }),
+      tx.rawMaterial.findUnique({
+        where: {
+          id: rawMaterialId,
+        },
+        select: {
+          coaStatus: true,
+        },
+      }),
+    ]);
+
+    if (!rawMaterial) {
+      throw new NotFoundException("Raw material not found");
+    }
+
+    const analysisStatus =
+      latestAnalysis?.status ?? AnalysisStatus.WAITING;
+    let releaseStatus: MaterialReleaseStatus;
+
+    if (rawMaterial.coaStatus === CoaStatus.REJECTED) {
+      releaseStatus = MaterialReleaseStatus.REJECTED;
+    } else if (
+      rawMaterial.coaStatus === CoaStatus.APPROVED &&
+      analysisStatus === AnalysisStatus.COMPLETED
+    ) {
+      releaseStatus = MaterialReleaseStatus.AVAILABLE;
+    } else {
+      releaseStatus = MaterialReleaseStatus.QUARANTINE;
+    }
+
+    await tx.rawMaterial.update({
+      where: {
+        id: rawMaterialId,
+      },
+      data: {
+        analysisStatus,
+        releaseStatus,
+      },
+    });
+  }
+
   private async ensureRawMaterialExists(
     rawMaterialId: string,
   ) {
     const rawMaterial =
-      await this.prisma.rawMaterial.findUnique({
+      await this.prisma.rawMaterial.findFirst({
         where: {
           id: rawMaterialId,
+          archivedAt: null,
         },
         select: {
           id: true,

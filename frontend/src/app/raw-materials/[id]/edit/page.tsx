@@ -10,6 +10,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 
 import { RawMaterial } from "../../types";
+import { useCurrentUser } from "@/lib/useCurrentUser";
 import {
   getRawMaterial,
   updateRawMaterial,
@@ -61,6 +62,7 @@ const selectClass =
 export default function EditRawMaterialPage() {
   const params = useParams();
   const router = useRouter();
+  const { canWrite, loading: userLoading } = useCurrentUser();
 
   const id = params?.id as string;
 
@@ -72,6 +74,10 @@ export default function EditRawMaterialPage() {
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  useEffect(() => {
+    if (!userLoading && !canWrite) router.replace("/raw-materials");
+  }, [canWrite, router, userLoading]);
 
   useEffect(() => {
     if (!id) return;
@@ -306,6 +312,8 @@ export default function EditRawMaterialPage() {
           100,
         )
       : 0;
+
+  if (userLoading || !canWrite) return null;
 
   return (
     <div className="text-white">

@@ -1,15 +1,16 @@
-import { Injectable, UnauthorizedException } from "@nestjs/common";
-import { PassportStrategy } from "@nestjs/passport";
-import { ExtractJwt, Strategy } from "passport-jwt";
-import type { Request } from "express";
-import { getJwtSecret } from "../config/jwt-secret";
-import { PrismaService } from "../prisma/prisma.service";
-import { AUTH_COOKIE_NAME } from "./auth-cookie";
-import type { AuthUserResponse } from "./auth.types";
+import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { PassportStrategy } from '@nestjs/passport';
+import { ExtractJwt, Strategy } from 'passport-jwt';
+import type { Request } from 'express';
+import { getJwtSecret } from '../config/jwt-secret';
+import { PrismaService } from '../prisma/prisma.service';
+import { AUTH_COOKIE_NAME } from './auth-cookie';
+import type { AuthUserResponse } from './auth.types';
 
 type JwtPayload = {
   sub: string;
   role: string;
+  ver?: number;
 };
 
 @Injectable()
@@ -19,7 +20,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       jwtFromRequest: ExtractJwt.fromExtractors([
         (request: Request): string | null => {
           const token = request?.cookies?.[AUTH_COOKIE_NAME];
-          return typeof token === "string" ? token : null;
+          return typeof token === 'string' ? token : null;
         },
       ]),
       ignoreExpiration: false,
@@ -29,15 +30,15 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
   async validate(payload: JwtPayload): Promise<AuthUserResponse> {
     if (!payload?.sub) {
-      throw new UnauthorizedException("Invalid credentials");
+      throw new UnauthorizedException('Invalid credentials');
     }
 
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
     });
 
-    if (!user || !user.isActive) {
-      throw new UnauthorizedException("Invalid credentials");
+    if (!user || !user.isActive || (payload.ver ?? 0) !== user.authVersion) {
+      throw new UnauthorizedException('Invalid credentials');
     }
 
     return {
@@ -46,6 +47,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       name: user.name,
       role: user.role,
       isActive: user.isActive,
+      mustChangePassword: user.mustChangePassword,
     };
   }
 }

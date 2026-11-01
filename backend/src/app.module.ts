@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { APP_INTERCEPTOR } from "@nestjs/core";
 
 import { AppController } from "./app.controller";
 import { AppService } from "./app.service";
@@ -10,6 +11,7 @@ import { CoaModule } from "./coa/coa.module";
 import { AnalysisModule } from "./analysis/analysis.module";
 import { ProductionBatchModule } from "./production-batch/production-batch.module";
 import { StockMovementModule } from "./stock-movement/stock-movement.module";
+import { AuditInterceptor } from "./audit/audit.interceptor";
 
 @Module({
   imports: [
@@ -22,6 +24,6 @@ import { StockMovementModule } from "./stock-movement/stock-movement.module";
     StockMovementModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [AppService, { provide: APP_INTERCEPTOR, useClass: AuditInterceptor }],
 })
 export class AppModule {}

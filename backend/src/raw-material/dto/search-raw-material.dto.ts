@@ -1,4 +1,13 @@
-import { IsOptional, IsString } from "class-validator";
+import { AnalysisStatus, CoaStatus } from "@prisma/client";
+import { Type } from "class-transformer";
+import {
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+} from "class-validator";
 
 export class SearchRawMaterialDto {
   @IsOptional()
@@ -14,10 +23,23 @@ export class SearchRawMaterialDto {
   warehouse?: string;
 
   @IsOptional()
-  @IsString()
-  coaStatus?: string;
+  @IsEnum(CoaStatus)
+  coaStatus?: CoaStatus;
 
   @IsOptional()
-  @IsString()
-  analysisStatus?: string;
+  @IsEnum(AnalysisStatus)
+  analysisStatus?: AnalysisStatus;
+
+  @Type(() => Number)
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @Type(() => Number)
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
 }

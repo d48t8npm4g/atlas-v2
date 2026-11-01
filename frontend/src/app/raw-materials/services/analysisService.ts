@@ -1,4 +1,6 @@
-const API_URL = "http://localhost:3001/raw-materials";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
+
+const API_URL = `${API_BASE_URL}/raw-materials`;
 
 export type AnalysisStatus =
   | "WAITING"
@@ -84,7 +86,7 @@ export async function getAnalyses(
   console.log("📡 Fetching analyses:", url);
 
   try {
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: "GET",
       cache: "no-store",
     });
@@ -109,7 +111,7 @@ export async function getAnalysis(
 ): Promise<LabAnalysis> {
   const url = `${API_URL}/${rawMaterialId}/analysis/${analysisId}`;
 
-  const response = await fetch(url, {
+  const response = await apiFetch(url, {
     method: "GET",
     cache: "no-store",
   });
@@ -126,7 +128,7 @@ export async function createAnalysis(
 ): Promise<LabAnalysis> {
   const url = `${API_URL}/${rawMaterialId}/analysis`;
 
-  const response = await fetch(url, {
+  const response = await apiFetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -147,7 +149,7 @@ export async function updateAnalysis(
 ): Promise<LabAnalysis> {
   const url = `${API_URL}/${rawMaterialId}/analysis/${analysisId}`;
 
-  const response = await fetch(url, {
+  const response = await apiFetch(url, {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
@@ -168,7 +170,7 @@ export async function updateAnalysisStatus(
 ): Promise<LabAnalysis> {
   const url = `${API_URL}/${rawMaterialId}/analysis/${analysisId}/status`;
 
-  const response = await fetch(url, {
+  const response = await apiFetch(url, {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
@@ -193,7 +195,7 @@ export async function deleteAnalysis(
 }> {
   const url = `${API_URL}/${rawMaterialId}/analysis/${analysisId}`;
 
-  const response = await fetch(url, {
+  const response = await apiFetch(url, {
     method: "DELETE",
   });
 

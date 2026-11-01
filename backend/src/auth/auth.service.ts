@@ -1,11 +1,38 @@
-import { Injectable, UnauthorizedException } from "@nestjs/common";
-import { JwtService } from "@nestjs/jwt";
-import * as argon2 from "argon2";
-import { PrismaService } from "../prisma/prisma.service";
-import type { AuthUserResponse } from "./auth.types";
-import type { LoginDto } from "./dto/login.dto";
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { createHmac } from 'node:crypto';
+import { Prisma, UserRole } from '@prisma/client';
+import * as argon2 from 'argon2';
+import { PrismaService } from '../prisma/prisma.service';
+import type { AuthUserResponse } from './auth.types';
+import type { CreateUserDto } from './dto/create-user.dto';
+import type { LoginDto } from './dto/login.dto';
+import type { UpdateUserDto } from './dto/update-user.dto';
+import type { ChangePasswordDto } from './dto/change-password.dto';
 
-const INVALID_CREDENTIALS = "Invalid credentials";
+const INVALID_CREDENTIALS = 'Invalid credentials';
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
+const EMAIL_FAILURE_LIMIT = 5;
+const IP_FAILURE_LIMIT = 20;
+const SAFE_USER_SELECT = {
+  id: true,
+  email: true,
+  name: true,
+  role: true,
+  isActive: true,
+  mustChangePassword: true,
+  lastLoginAt: true,
+  createdAt: true,
+} satisfies Prisma.UserSelect;
 
 @Injectable()
 export class AuthService {
@@ -14,32 +41,177 @@ export class AuthService {
     private readonly jwtService: JwtService,
   ) {}
 
+  findUsers() {
+    return this.prisma.user.findMany({
+      select: SAFE_USER_SELECT,
+      orderBy: [{ createdAt: 'asc' }, { email: 'asc' }],
+    });
+  }
+
+  async findAuditLogs(page = 1, limit = 25) {
+    const currentPage = Math.max(Math.trunc(page) || 1, 1);
+    const pageSize = Math.min(Math.max(Math.trunc(limit) || 25, 1), 100);
+    const where = {};
+    const [data, total] = await Promise.all([
+      this.prisma.auditLog.findMany({
+        where,
+        skip: (currentPage - 1) * pageSize,
+        take: pageSize,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        include: {
+          actor: {
+            select: { id: true, email: true, name: true, role: true },
+          },
+        },
+      }),
+      this.prisma.auditLog.count({ where }),
+    ]);
+
+    const totalPages = Math.ceil(total / pageSize);
+    return {
+      data,
+      meta: {
+        page: currentPage,
+        limit: pageSize,
+        total,
+        totalPages,
+        hasNextPage: currentPage < totalPages,
+        hasPreviousPage: currentPage > 1,
+      },
+    };
+  }
+
+  async createUser(dto: CreateUserDto) {
+    const email = dto.email.trim().toLowerCase();
+    const existingUser = await this.prisma.user.findFirst({
+      where: {
+        email: {
+          equals: email,
+          mode: 'insensitive',
+        },
+      },
+      select: { id: true },
+    });
+
+    if (existingUser) {
+      throw new ConflictException('A user with this email already exists.');
+    }
+
+    try {
+      return await this.prisma.user.create({
+        data: {
+          email,
+          name: dto.name?.trim() || null,
+          passwordHash: await argon2.hash(dto.password),
+          role: dto.role ?? UserRole.OPERATOR,
+        },
+        select: SAFE_USER_SELECT,
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException('A user with this email already exists.');
+      }
+
+      throw error;
+    }
+  }
+
+  async updateUser(userId: string, actorId: string, dto: UpdateUserDto) {
+    if (dto.role === undefined && dto.isActive === undefined) {
+      throw new BadRequestException(
+        'Provide a role or active status to update.',
+      );
+    }
+
+    if (
+      userId === actorId &&
+      (dto.isActive === false ||
+        (dto.role !== undefined && dto.role !== UserRole.ADMIN))
+    ) {
+      throw new BadRequestException('You cannot remove your own admin access.');
+    }
+
+    try {
+      return await this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          role: dto.role,
+          isActive: dto.isActive,
+          ...(dto.isActive === false ? { authVersion: { increment: 1 } } : {}),
+        },
+        select: SAFE_USER_SELECT,
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2025'
+      ) {
+        throw new NotFoundException('User not found.');
+      }
+
+      throw error;
+    }
+  }
+
   async login(
     dto: LoginDto,
+    clientIp?: string,
   ): Promise<{ token: string; user: AuthUserResponse }> {
+    const normalizedEmail = dto.email.trim().toLowerCase();
+    const emailBucketKey = this.getLoginBucketKey(`email:${normalizedEmail}`);
+    const ipBucketKey = clientIp
+      ? this.getLoginBucketKey(`ip:${clientIp}`)
+      : undefined;
+    const bucketKeys = [emailBucketKey, ...(ipBucketKey ? [ipBucketKey] : [])];
+    const now = new Date();
+
+    const lockedBuckets = await this.prisma.loginAttemptBucket.findMany({
+      where: {
+        key: { in: bucketKeys },
+        lockedUntil: { gt: now },
+      },
+      select: { key: true },
+    });
+
+    if (lockedBuckets.length > 0) {
+      throw new HttpException(
+        'Too many login attempts. Try again later.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
     const user = await this.prisma.user.findFirst({
       where: {
         email: {
-          equals: dto.email.trim(),
-          mode: "insensitive",
+          equals: normalizedEmail,
+          mode: 'insensitive',
         },
       },
     });
 
-    if (!user || !user.isActive) {
-      throw new UnauthorizedException(INVALID_CREDENTIALS);
-    }
-
     let passwordValid = false;
-    try {
-      passwordValid = await argon2.verify(user.passwordHash, dto.password);
-    } catch {
+    if (user?.isActive) {
+      try {
+        passwordValid = await argon2.verify(user.passwordHash, dto.password);
+      } catch {
+        passwordValid = false;
+      }
+    }
+
+    if (!user || !user.isActive || !passwordValid) {
+      await this.recordLoginFailure(emailBucketKey, EMAIL_FAILURE_LIMIT, now);
+      if (ipBucketKey) {
+        await this.recordLoginFailure(ipBucketKey, IP_FAILURE_LIMIT, now);
+      }
       throw new UnauthorizedException(INVALID_CREDENTIALS);
     }
 
-    if (!passwordValid) {
-      throw new UnauthorizedException(INVALID_CREDENTIALS);
-    }
+    await this.prisma.loginAttemptBucket.deleteMany({
+      where: { key: emailBucketKey },
+    });
 
     await this.prisma.user.update({
       where: { id: user.id },
@@ -49,6 +221,7 @@ export class AuthService {
     const token = await this.jwtService.signAsync({
       sub: user.id,
       role: user.role,
+      ver: user.authVersion,
     });
 
     return {
@@ -59,7 +232,103 @@ export class AuthService {
         name: user.name,
         role: user.role,
         isActive: user.isActive,
+        mustChangePassword: user.mustChangePassword,
       },
     };
+  }
+
+  async changePassword(userId: string, dto: ChangePasswordDto) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { passwordHash: true },
+    });
+
+    if (
+      !user ||
+      !(await argon2.verify(user.passwordHash, dto.currentPassword))
+    ) {
+      throw new UnauthorizedException('Current password is incorrect.');
+    }
+
+    if (dto.currentPassword === dto.newPassword) {
+      throw new BadRequestException(
+        'Choose a new password different from the current password.',
+      );
+    }
+
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        passwordHash: await argon2.hash(dto.newPassword),
+        mustChangePassword: false,
+        authVersion: { increment: 1 },
+      },
+    });
+
+    return { ok: true };
+  }
+
+  async resetUserPassword(userId: string, actorId: string, password: string) {
+    if (userId === actorId) {
+      throw new BadRequestException(
+        'Use your account password settings to change your own password.',
+      );
+    }
+
+    try {
+      return await this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          passwordHash: await argon2.hash(password),
+          mustChangePassword: true,
+          authVersion: { increment: 1 },
+        },
+        select: SAFE_USER_SELECT,
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2025'
+      ) {
+        throw new NotFoundException('User not found.');
+      }
+
+      throw error;
+    }
+  }
+
+  private getLoginBucketKey(value: string): string {
+    return createHmac('sha256', process.env.JWT_SECRET ?? '')
+      .update(value)
+      .digest('hex');
+  }
+
+  private async recordLoginFailure(
+    key: string,
+    limit: number,
+    now: Date,
+  ): Promise<void> {
+    const windowCutoff = new Date(now.getTime() - LOGIN_WINDOW_MS);
+    const lockUntil = new Date(now.getTime() + LOGIN_LOCK_MS);
+
+    await this.prisma.$executeRaw`
+      INSERT INTO "LoginAttemptBucket" ("key", "failures", "windowStartedAt", "lockedUntil", "createdAt", "updatedAt")
+      VALUES (${key}, 1, ${now}, NULL, ${now}, ${now})
+      ON CONFLICT ("key") DO UPDATE SET
+        "failures" = CASE
+          WHEN "LoginAttemptBucket"."windowStartedAt" <= ${windowCutoff} THEN 1
+          ELSE "LoginAttemptBucket"."failures" + 1
+        END,
+        "windowStartedAt" = CASE
+          WHEN "LoginAttemptBucket"."windowStartedAt" <= ${windowCutoff} THEN ${now}
+          ELSE "LoginAttemptBucket"."windowStartedAt"
+        END,
+        "lockedUntil" = CASE
+          WHEN "LoginAttemptBucket"."windowStartedAt" <= ${windowCutoff} THEN NULL
+          WHEN "LoginAttemptBucket"."failures" + 1 >= ${limit} THEN ${lockUntil}
+          ELSE "LoginAttemptBucket"."lockedUntil"
+        END,
+        "updatedAt" = ${now}
+    `;
   }
 }

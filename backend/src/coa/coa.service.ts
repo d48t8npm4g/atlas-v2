@@ -1,7 +1,11 @@
 import {
+  BadRequestException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
+import { access, mkdir, rm, writeFile } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
 
 import {
   CoaStatus,
@@ -58,9 +62,15 @@ export class CoaService {
   ) {
     await this.ensureRawMaterialExists(rawMaterialId);
 
-    const status = dto.status
-      ? (dto.status as CoaStatus)
-      : CoaStatus.PENDING;
+    if (dto.issueDate && dto.expiryDate) {
+      const issueDate = new Date(dto.issueDate);
+      const expiryDate = new Date(dto.expiryDate);
+      if (expiryDate < issueDate) {
+        throw new BadRequestException(
+          "Expiry date must be the same as or later than the issue date.",
+        );
+      }
+    }
 
     const data: Prisma.CoaDocumentCreateInput = {
       documentName: dto.documentName,
@@ -72,7 +82,7 @@ export class CoaService {
       expiryDate: dto.expiryDate
         ? new Date(dto.expiryDate)
         : undefined,
-      status,
+      status: CoaStatus.PENDING,
 
       rawMaterial: {
         connect: {
@@ -81,39 +91,11 @@ export class CoaService {
       },
     };
 
-    const coa = await this.prisma.coaDocument.create({
-      data,
+    return this.prisma.$transaction(async (tx) => {
+      const coa = await tx.coaDocument.create({ data });
+      await this.syncRawMaterialStatus(tx, rawMaterialId);
+      return coa;
     });
-
-    const rawMaterial =
-      await this.prisma.rawMaterial.findUnique({
-        where: {
-          id: rawMaterialId,
-        },
-        select: {
-          analysisStatus: true,
-        },
-      });
-
-    if (rawMaterial) {
-      const releaseStatus =
-        this.calculateReleaseStatus(
-          status,
-          rawMaterial.analysisStatus,
-        );
-
-      await this.prisma.rawMaterial.update({
-        where: {
-          id: rawMaterialId,
-        },
-        data: {
-          coaStatus: status,
-          releaseStatus,
-        },
-      });
-    }
-
-    return coa;
   }
 
   async updateStatus(
@@ -126,51 +108,89 @@ export class CoaService {
       coaId,
     );
 
-    const rawMaterial =
-      await this.prisma.rawMaterial.findUnique({
+    return this.prisma.$transaction(async (tx) => {
+      const updatedCoa = await tx.coaDocument.update({
         where: {
-          id: rawMaterialId,
+          id: coa.id,
         },
-        select: {
-          analysisStatus: true,
+        data: {
+          status,
         },
       });
 
-    if (!rawMaterial) {
-      throw new NotFoundException(
-        "Raw material not found.",
-      );
+      await this.syncRawMaterialStatus(tx, rawMaterialId);
+      return updatedCoa;
+    });
+  }
+
+  async uploadFile(
+    rawMaterialId: string,
+    coaId: string,
+    file: { mimetype: string; buffer: Buffer },
+  ) {
+    const coa = await this.findOne(rawMaterialId, coaId);
+    const extensions: Record<string, string> = {
+      "application/pdf": ".pdf",
+      "image/png": ".png",
+      "image/jpeg": ".jpg",
+    };
+    const extension = extensions[file.mimetype];
+
+    if (!extension || !this.hasExpectedSignature(file.mimetype, file.buffer)) {
+      throw new BadRequestException("Only valid PDF, PNG, or JPEG files can be attached.");
     }
 
-    const releaseStatus =
-      this.calculateReleaseStatus(
-        status,
-        rawMaterial.analysisStatus,
-      );
+    const filename = `${randomUUID()}${extension}`;
+    const directory = this.getUploadDirectory();
+    const filePath = join(directory, filename);
+    const previousFilename = coa.fileUrl?.startsWith("local:")
+      ? coa.fileUrl.slice("local:".length)
+      : null;
+    if (previousFilename && (basename(previousFilename) !== previousFilename || previousFilename.includes(".."))) {
+      throw new BadRequestException("Stored COA attachment reference is invalid.");
+    }
+    await mkdir(directory, { recursive: true });
+    await writeFile(filePath, file.buffer, { flag: "wx" });
 
-    const [updatedCoa] =
-      await this.prisma.$transaction([
-        this.prisma.coaDocument.update({
-          where: {
-            id: coa.id,
-          },
-          data: {
-            status,
-          },
-        }),
+    let updated;
+    try {
+      updated = await this.prisma.coaDocument.update({
+        where: { id: coa.id },
+        data: { fileUrl: `local:${filename}` },
+      });
+    } catch (error) {
+      await rm(filePath, { force: true });
+      throw error;
+    }
 
-        this.prisma.rawMaterial.update({
-          where: {
-            id: rawMaterialId,
-          },
-          data: {
-            coaStatus: status,
-            releaseStatus,
-          },
-        }),
-      ]);
+    if (previousFilename) await rm(join(directory, previousFilename), { force: true });
+    return updated;
+  }
 
-    return updatedCoa;
+  async getFileForDownload(rawMaterialId: string, coaId: string) {
+    const coa = await this.findOne(rawMaterialId, coaId);
+    if (!coa.fileUrl?.startsWith("local:")) {
+      throw new NotFoundException("No uploaded COA file was found.");
+    }
+
+    const filename = coa.fileUrl.slice("local:".length);
+    if (basename(filename) !== filename || filename.includes("..")) {
+      throw new NotFoundException("COA file not found.");
+    }
+
+    const extension = extname(filename).toLowerCase();
+    if (![".pdf", ".png", ".jpg"].includes(extension)) {
+      throw new NotFoundException("COA file not found.");
+    }
+
+    const path = join(this.getUploadDirectory(), filename);
+    try {
+      await access(path);
+    } catch {
+      throw new NotFoundException("COA file not found.");
+    }
+
+    return { path, extension };
   }
 
   async remove(
@@ -182,57 +202,88 @@ export class CoaService {
       coaId,
     );
 
-    await this.prisma.coaDocument.delete({
-      where: {
-        id: coa.id,
-      },
-    });
-
-    const latestCoa =
-      await this.prisma.coaDocument.findFirst({
+    const result = await this.prisma.$transaction(async (tx) => {
+      await tx.coaDocument.delete({
         where: {
-          rawMaterialId,
-        },
-        orderBy: {
-          createdAt: "desc",
+          id: coa.id,
         },
       });
 
-    const rawMaterial =
-      await this.prisma.rawMaterial.findUnique({
+      await this.syncRawMaterialStatus(tx, rawMaterialId);
+
+      return {
+        success: true,
+        message: "COA deleted successfully",
+      };
+    });
+
+    if (coa.fileUrl?.startsWith("local:")) {
+      const filename = coa.fileUrl.slice("local:".length);
+      if (basename(filename) === filename && !filename.includes("..")) {
+        await rm(join(this.getUploadDirectory(), filename), { force: true });
+      }
+    }
+
+    return result;
+  }
+
+  private hasExpectedSignature(mimeType: string, buffer: Buffer) {
+    if (mimeType === "application/pdf") return buffer.subarray(0, 5).toString() === "%PDF-";
+    if (mimeType === "image/png") return buffer.subarray(0, 8).toString("hex") === "89504e470d0a1a0a";
+    if (mimeType === "image/jpeg") return buffer.subarray(0, 3).toString("hex") === "ffd8ff";
+    return false;
+  }
+
+  private getUploadDirectory() {
+    return process.env.COA_UPLOAD_DIR?.trim() || join(process.cwd(), "uploads", "coa");
+  }
+
+  private async syncRawMaterialStatus(
+    tx: Prisma.TransactionClient,
+    rawMaterialId: string,
+  ): Promise<void> {
+    const [latestCoa, rawMaterial] = await Promise.all([
+      tx.coaDocument.findFirst({
+        where: {
+          rawMaterialId,
+        },
+        orderBy: [
+          { createdAt: "desc" },
+          { id: "desc" },
+        ],
+        select: {
+          status: true,
+        },
+      }),
+      tx.rawMaterial.findUnique({
         where: {
           id: rawMaterialId,
         },
         select: {
           analysisStatus: true,
         },
-      });
+      }),
+    ]);
 
-    if (rawMaterial) {
-      const coaStatus =
-        latestCoa?.status ?? CoaStatus.PENDING;
-
-      const releaseStatus =
-        this.calculateReleaseStatus(
-          coaStatus,
-          rawMaterial.analysisStatus,
-        );
-
-      await this.prisma.rawMaterial.update({
-        where: {
-          id: rawMaterialId,
-        },
-        data: {
-          coaStatus,
-          releaseStatus,
-        },
-      });
+    if (!rawMaterial) {
+      throw new NotFoundException("Raw material not found.");
     }
 
-    return {
-      success: true,
-      message: "COA deleted successfully",
-    };
+    const coaStatus = latestCoa?.status ?? CoaStatus.PENDING;
+    const releaseStatus = this.calculateReleaseStatus(
+      coaStatus,
+      rawMaterial.analysisStatus,
+    );
+
+    await tx.rawMaterial.update({
+      where: {
+        id: rawMaterialId,
+      },
+      data: {
+        coaStatus,
+        releaseStatus,
+      },
+    });
   }
 
   private calculateReleaseStatus(
@@ -257,9 +308,10 @@ export class CoaService {
     rawMaterialId: string,
   ) {
     const material =
-      await this.prisma.rawMaterial.findUnique({
+      await this.prisma.rawMaterial.findFirst({
         where: {
           id: rawMaterialId,
+          archivedAt: null,
         },
         select: {
           id: true,
