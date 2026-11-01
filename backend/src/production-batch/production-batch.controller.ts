@@ -6,6 +6,7 @@ import {
   Param,
   Post,
   Put,
+  Query,
   UseGuards,
 } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
@@ -28,6 +29,11 @@ export class ProductionBatchController {
   @Get()
   async findAll() {
     return this.productionBatchService.findAll();
+  }
+
+  @Get("search")
+  async search(@Query("q") query = "") {
+    return this.productionBatchService.search(query);
   }
 
   @Get(":id")

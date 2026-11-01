@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { API_BASE_URL, apiFetch } from "@/lib/api";
+import GlobalSearch from "@/components/layout/GlobalSearch";
 
 type CurrentUser = {
   email: string;
@@ -100,12 +101,7 @@ export default function Topbar() {
       </div>
 
       <div className="flex items-center gap-4">
-        <input
-          type="search"
-          placeholder="Search..."
-          className="w-72 rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 text-white outline-none focus:border-blue-500"
-          aria-label="Search"
-        />
+        <GlobalSearch />
         {user && (
           <div className="flex items-center gap-3">
             <div className="hidden text-right sm:block">

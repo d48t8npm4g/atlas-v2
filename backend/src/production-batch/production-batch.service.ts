@@ -34,6 +34,31 @@ export class ProductionBatchService {
     });
   }
 
+  async search(query: string) {
+    const term = query.trim().slice(0, 100);
+
+    if (term.length < 2) {
+      return [];
+    }
+
+    return this.prisma.productionBatch.findMany({
+      where: {
+        OR: [
+          { batchNo: { contains: term, mode: "insensitive" } },
+          { productName: { contains: term, mode: "insensitive" } },
+        ],
+      },
+      orderBy: { createdAt: "desc" },
+      take: 6,
+      select: {
+        id: true,
+        batchNo: true,
+        productName: true,
+        status: true,
+      },
+    });
+  }
+
   async findOne(id: string) {
     const batch =
       await this.prisma.productionBatch.findUnique({
