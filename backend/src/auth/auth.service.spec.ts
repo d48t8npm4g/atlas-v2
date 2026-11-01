@@ -1,9 +1,9 @@
 import { UnauthorizedException } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import * as argon2 from "argon2";
-import { UserRole } from "@prisma/client";
-import { PrismaService } from "../prisma/prisma.service";
-import { AuthService } from "./auth.service";
+import { UserRole } from "../generated/prisma/client.js";
+import { PrismaService } from "../prisma/prisma.service.js";
+import { AuthService } from "./auth.service.js";
 
 jest.mock("@nestjs/jwt", () => ({
   JwtService: class JwtService {},

@@ -4,7 +4,7 @@ Atlas is a factory operations app with a Next.js frontend and a NestJS API backe
 
 ## Requirements
 
-- Node.js 20 or newer
+- Node.js 20.19.0 or newer (Node.js 22 recommended)
 - Docker Desktop
 
 ## First-time setup
@@ -25,6 +25,7 @@ Atlas is a factory operations app with a Next.js frontend and a NestJS API backe
    ```powershell
    cd backend
    npm install
+   npx prisma generate
    npx prisma migrate deploy
    ```
 

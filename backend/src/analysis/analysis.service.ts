@@ -8,13 +8,13 @@ import {
   CoaStatus,
   MaterialReleaseStatus,
   Prisma,
-} from "@prisma/client";
+} from "../generated/prisma/client.js";
 
-import { PrismaService } from "../prisma/prisma.service";
+import { PrismaService } from "../prisma/prisma.service.js";
 import {
   CreateAnalysisDto,
   UpdateAnalysisDto,
-} from "./dto/analysis.dto";
+} from "./dto/analysis.dto.js";
 
 @Injectable()
 export class AnalysisService {

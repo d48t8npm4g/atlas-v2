@@ -9,15 +9,15 @@ import {
   Query,
   UseGuards,
 } from "@nestjs/common";
-import { UserRole } from "@prisma/client";
+import { UserRole } from "../generated/prisma/client.js";
 
-import { JwtAuthGuard } from "../auth/jwt-auth.guard";
-import { Roles } from "../auth/roles.decorator";
-import { RolesGuard } from "../auth/roles.guard";
-import { RawMaterialService } from "./raw-material.service";
-import { CreateRawMaterialDto } from "./dto/create-raw-material.dto";
-import { UpdateRawMaterialDto } from "./dto/update-raw-material.dto";
-import { SearchRawMaterialDto } from "./dto/search-raw-material.dto";
+import { JwtAuthGuard } from "../auth/jwt-auth.guard.js";
+import { Roles } from "../auth/roles.decorator.js";
+import { RolesGuard } from "../auth/roles.guard.js";
+import { RawMaterialService } from "./raw-material.service.js";
+import { CreateRawMaterialDto } from "./dto/create-raw-material.dto.js";
+import { UpdateRawMaterialDto } from "./dto/update-raw-material.dto.js";
+import { SearchRawMaterialDto } from "./dto/search-raw-material.dto.js";
 
 @Controller("raw-materials")
 @UseGuards(JwtAuthGuard, RolesGuard)

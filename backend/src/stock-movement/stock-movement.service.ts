@@ -5,10 +5,10 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 
-import { Prisma, StockMovementType } from "@prisma/client";
+import { Prisma, StockMovementType } from "../generated/prisma/client.js";
 
-import { PrismaService } from "../prisma/prisma.service";
-import { isCoaExpired } from "../coa/coa-expiry";
+import { PrismaService } from "../prisma/prisma.service.js";
+import { isCoaExpired } from "../coa/coa-expiry.js";
 
 @Injectable()
 export class StockMovementService {

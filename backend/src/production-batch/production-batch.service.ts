@@ -7,11 +7,11 @@ import {
 
 import {
   ProductionBatchStatus,
-} from "@prisma/client";
+} from "../generated/prisma/client.js";
 
-import { PrismaService } from "../prisma/prisma.service";
-import { isCoaExpired } from "../coa/coa-expiry";
-import { CreateProductionBatchDto } from "./dto/create-production-batch.dto";
+import { PrismaService } from "../prisma/prisma.service.js";
+import { isCoaExpired } from "../coa/coa-expiry.js";
+import { CreateProductionBatchDto } from "./dto/create-production-batch.dto.js";
 
 @Injectable()
 export class ProductionBatchService {

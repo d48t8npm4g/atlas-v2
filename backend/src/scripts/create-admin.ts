@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
-import { PrismaClient, UserRole } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient, UserRole } from "../generated/prisma/client.js";
 import * as argon2 from "argon2";
 
 function loadEnvFileIfPresent(): void {
@@ -68,7 +69,14 @@ function askHidden(question: string): Promise<string> {
 
 async function main(): Promise<void> {
   loadEnvFileIfPresent();
-  const prisma = new PrismaClient();
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) {
+    throw new Error("DATABASE_URL is required to connect to PostgreSQL.");
+  }
+
+  const prisma = new PrismaClient({
+    adapter: new PrismaPg({ connectionString }),
+  });
 
   try {
     if ((await prisma.user.count()) > 0) {

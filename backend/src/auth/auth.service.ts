@@ -9,14 +9,14 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { createHmac } from 'node:crypto';
-import { Prisma, UserRole } from '@prisma/client';
+import { Prisma, UserRole } from '../generated/prisma/client.js';
 import * as argon2 from 'argon2';
-import { PrismaService } from '../prisma/prisma.service';
-import type { AuthUserResponse } from './auth.types';
-import type { CreateUserDto } from './dto/create-user.dto';
-import type { LoginDto } from './dto/login.dto';
-import type { UpdateUserDto } from './dto/update-user.dto';
-import type { ChangePasswordDto } from './dto/change-password.dto';
+import { PrismaService } from '../prisma/prisma.service.js';
+import type { AuthUserResponse } from './auth.types.js';
+import type { CreateUserDto } from './dto/create-user.dto.js';
+import type { LoginDto } from './dto/login.dto.js';
+import type { UpdateUserDto } from './dto/update-user.dto.js';
+import type { ChangePasswordDto } from './dto/change-password.dto.js';
 
 const INVALID_CREDENTIALS = 'Invalid credentials';
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;

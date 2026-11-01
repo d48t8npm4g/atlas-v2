@@ -1,4 +1,4 @@
-import { AnalysisStatus } from "@prisma/client";
+import { AnalysisStatus } from "../../generated/prisma/client.js";
 import { IsEnum } from "class-validator";
 
 export class UpdateAnalysisStatusDto {

@@ -1,8 +1,9 @@
 import { INestApplication } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import request from "supertest";
-import { App } from "supertest/types";
-import { AppModule } from "./../src/app.module";
+import { AppModule } from "./../src/app.module.js";
+
+type App = Parameters<typeof request>[0];
 
 const TEST_JWT_SECRET =
   "atlas-v2-e2e-jwt-secret-value-not-for-production-use";

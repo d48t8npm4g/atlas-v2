@@ -6,12 +6,12 @@ import {
   Post,
   UseGuards,
 } from "@nestjs/common";
-import { UserRole } from "@prisma/client";
-import { JwtAuthGuard } from "../auth/jwt-auth.guard";
-import { Roles } from "../auth/roles.decorator";
-import { RolesGuard } from "../auth/roles.guard";
-import { StockMovementService } from "./stock-movement.service";
-import { CreateStockMovementDto } from "./dto/create-stock-movement.dto";
+import { UserRole } from "../generated/prisma/client.js";
+import { JwtAuthGuard } from "../auth/jwt-auth.guard.js";
+import { Roles } from "../auth/roles.decorator.js";
+import { RolesGuard } from "../auth/roles.guard.js";
+import { StockMovementService } from "./stock-movement.service.js";
+import { CreateStockMovementDto } from "./dto/create-stock-movement.dto.js";
 
 @Controller("raw-materials/:rawMaterialId/stock-movements")
 @UseGuards(JwtAuthGuard, RolesGuard)

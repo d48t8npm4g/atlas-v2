@@ -1,4 +1,4 @@
-import { ProductionBatchStatus } from "@prisma/client";
+import { ProductionBatchStatus } from "../../generated/prisma/client.js";
 import {
   IsEnum,
   IsNumber,

@@ -13,24 +13,24 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { UserRole } from '@prisma/client';
+import { UserRole } from '../generated/prisma/client.js';
 import type { Request, Response } from 'express';
 import {
   AUTH_COOKIE_NAME,
   getAuthCookieOptions,
   getLoginCookieOptions,
-} from './auth-cookie';
-import { AuthService } from './auth.service';
-import type { AuthUserResponse } from './auth.types';
-import { LoginDto } from './dto/login.dto';
-import { CurrentUser } from './current-user.decorator';
-import { JwtAuthGuard } from './jwt-auth.guard';
-import { Roles } from './roles.decorator';
-import { RolesGuard } from './roles.guard';
-import { CreateUserDto } from './dto/create-user.dto';
-import { UpdateUserDto } from './dto/update-user.dto';
-import { ChangePasswordDto } from './dto/change-password.dto';
-import { ResetUserPasswordDto } from './dto/reset-user-password.dto';
+} from './auth-cookie.js';
+import { AuthService } from './auth.service.js';
+import type { AuthUserResponse } from './auth.types.js';
+import { LoginDto } from './dto/login.dto.js';
+import { CurrentUser } from './current-user.decorator.js';
+import { JwtAuthGuard } from './jwt-auth.guard.js';
+import { Roles } from './roles.decorator.js';
+import { RolesGuard } from './roles.guard.js';
+import { CreateUserDto } from './dto/create-user.dto.js';
+import { UpdateUserDto } from './dto/update-user.dto.js';
+import { ChangePasswordDto } from './dto/change-password.dto.js';
+import { ResetUserPasswordDto } from './dto/reset-user-password.dto.js';
 
 @Controller('auth')
 export class AuthController {

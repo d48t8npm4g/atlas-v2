@@ -3,12 +3,13 @@ import { Test, TestingModule } from "@nestjs/testing";
 import * as argon2 from "argon2";
 import cookieParser from "cookie-parser";
 import request from "supertest";
-import { App } from "supertest/types";
-import { UserRole } from "@prisma/client";
-import { AppModule } from "../src/app.module";
-import { AUTH_COOKIE_NAME } from "../src/auth/auth-cookie";
-import { assertE2eDatabaseUrl } from "./e2e-database";
-import { PrismaService } from "../src/prisma/prisma.service";
+import { UserRole } from "../src/generated/prisma/client.js";
+import { AppModule } from "../src/app.module.js";
+import { AUTH_COOKIE_NAME } from "../src/auth/auth-cookie.js";
+import { assertE2eDatabaseUrl } from "./e2e-database.js";
+import { PrismaService } from "../src/prisma/prisma.service.js";
+
+type App = Parameters<typeof request>[0];
 
 const TEST_JWT_SECRET =
   "atlas-v2-e2e-jwt-secret-value-not-for-production-use";

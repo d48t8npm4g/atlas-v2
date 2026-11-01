@@ -11,7 +11,7 @@ COPY package*.json ./
 RUN npm ci --include=dev
 
 COPY . .
-RUN npx prisma generate \
+RUN DATABASE_URL="postgresql://build:build@127.0.0.1:5432/atlas" npx prisma generate \
   && npm run build
 
 FROM build AS migrator
@@ -22,13 +22,13 @@ FROM build AS runtime
 RUN npm prune --omit=dev \
   && rm -rf node_modules/prisma \
     node_modules/@prisma/config \
-    node_modules/@prisma/debug \
     node_modules/@prisma/engines \
     node_modules/@prisma/engines-version \
     node_modules/@prisma/fetch-engine \
     node_modules/@prisma/get-platform \
     prisma src test \
   && rm -f package.json package-lock.json prisma.config.ts \
+  && printf '{"type":"module"}\n' > package.json \
   && mkdir -p /app/uploads/coa \
   && chown -R node:node /app/uploads
 

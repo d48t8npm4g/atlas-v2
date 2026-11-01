@@ -5,9 +5,9 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import type { NextFunction, Request, Response } from 'express';
-import { AppModule } from './app.module';
-import { assertJwtSecret } from './config/jwt-secret';
-import { AUTH_COOKIE_NAME } from './auth/auth-cookie';
+import { AppModule } from './app.module.js';
+import { assertJwtSecret } from './config/jwt-secret.js';
+import { AUTH_COOKIE_NAME } from './auth/auth-cookie.js';
 
 function loadEnvFileIfPresent(): void {
   const envPath = resolve(process.cwd(), '.env');

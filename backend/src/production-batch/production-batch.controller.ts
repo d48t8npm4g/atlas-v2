@@ -9,15 +9,15 @@ import {
   Query,
   UseGuards,
 } from "@nestjs/common";
-import { UserRole } from "@prisma/client";
+import { UserRole } from "../generated/prisma/client.js";
 
-import { JwtAuthGuard } from "../auth/jwt-auth.guard";
-import { Roles } from "../auth/roles.decorator";
-import { RolesGuard } from "../auth/roles.guard";
-import { ProductionBatchService } from "./production-batch.service";
-import { CreateProductionBatchDto } from "./dto/create-production-batch.dto";
-import { AddProductionMaterialDto } from "./dto/add-production-material.dto";
-import { UpdateProductionBatchStatusDto } from "./dto/update-production-batch-status.dto";
+import { JwtAuthGuard } from "../auth/jwt-auth.guard.js";
+import { Roles } from "../auth/roles.decorator.js";
+import { RolesGuard } from "../auth/roles.guard.js";
+import { ProductionBatchService } from "./production-batch.service.js";
+import { CreateProductionBatchDto } from "./dto/create-production-batch.dto.js";
+import { AddProductionMaterialDto } from "./dto/add-production-material.dto.js";
+import { UpdateProductionBatchStatusDto } from "./dto/update-production-batch-status.dto.js";
 
 @Controller("production-batches")
 @UseGuards(JwtAuthGuard, RolesGuard)

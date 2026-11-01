@@ -8,13 +8,13 @@ import {
     Put,
     UseGuards,
   } from "@nestjs/common";
-  import { UserRole } from "@prisma/client";
-  import { JwtAuthGuard } from "../auth/jwt-auth.guard";
-  import { Roles } from "../auth/roles.decorator";
-  import { RolesGuard } from "../auth/roles.guard";
-  import { AnalysisService } from "./analysis.service";
-  import { CreateAnalysisDto, UpdateAnalysisDto } from "./dto/analysis.dto";
-  import { UpdateAnalysisStatusDto } from "./dto/update-analysis-status.dto";
+  import { UserRole } from "../generated/prisma/client.js";
+  import { JwtAuthGuard } from "../auth/jwt-auth.guard.js";
+  import { Roles } from "../auth/roles.decorator.js";
+  import { RolesGuard } from "../auth/roles.guard.js";
+  import { AnalysisService } from "./analysis.service.js";
+  import { CreateAnalysisDto, UpdateAnalysisDto } from "./dto/analysis.dto.js";
+  import { UpdateAnalysisStatusDto } from "./dto/update-analysis-status.dto.js";
 
   @Controller("raw-materials/:rawMaterialId/analysis")
   @UseGuards(JwtAuthGuard, RolesGuard)

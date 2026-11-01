@@ -14,14 +14,14 @@ import {
   } from "@nestjs/common";
   import { FileInterceptor } from "@nestjs/platform-express";
   import { createReadStream } from "node:fs";
-  import { UserRole } from "@prisma/client";
+  import { UserRole } from "../generated/prisma/client.js";
 
-  import { JwtAuthGuard } from "../auth/jwt-auth.guard";
-  import { Roles } from "../auth/roles.decorator";
-  import { RolesGuard } from "../auth/roles.guard";
-  import { CoaService } from "./coa.service";
-  import { CreateCoaDto } from "./dto/create-coa.dto";
-  import { UpdateCoaStatusDto } from "./dto/update-coa-status.dto";
+  import { JwtAuthGuard } from "../auth/jwt-auth.guard.js";
+  import { Roles } from "../auth/roles.decorator.js";
+  import { RolesGuard } from "../auth/roles.guard.js";
+  import { CoaService } from "./coa.service.js";
+  import { CreateCoaDto } from "./dto/create-coa.dto.js";
+  import { UpdateCoaStatusDto } from "./dto/update-coa-status.dto.js";
 
   @Controller("raw-materials/:rawMaterialId/coa")
   @UseGuards(JwtAuthGuard, RolesGuard)

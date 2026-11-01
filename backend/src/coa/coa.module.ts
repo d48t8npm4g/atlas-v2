@@ -1,9 +1,9 @@
 import { Module } from "@nestjs/common";
 
-import { PrismaModule } from "../prisma/prisma.module";
-import { CoaController } from "./coa.controller";
-import { CoaService } from "./coa.service";
-import { RolesGuard } from "../auth/roles.guard";
+import { PrismaModule } from "../prisma/prisma.module.js";
+import { CoaController } from "./coa.controller.js";
+import { CoaService } from "./coa.service.js";
+import { RolesGuard } from "../auth/roles.guard.js";
 
 @Module({
   imports: [PrismaModule],

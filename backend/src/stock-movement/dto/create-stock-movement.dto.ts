@@ -1,4 +1,4 @@
-import { StockMovementType } from "@prisma/client";
+import { StockMovementType } from "../../generated/prisma/client.js";
 import {
   IsDateString,
   IsEnum,

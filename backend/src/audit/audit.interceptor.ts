@@ -1,7 +1,7 @@
 import { Injectable, Logger, NestInterceptor, type ExecutionContext, type CallHandler } from "@nestjs/common";
-import { Prisma } from "@prisma/client";
-import { PrismaService } from "../prisma/prisma.service";
-import type { AuthUserResponse } from "../auth/auth.types";
+import { Prisma } from "../generated/prisma/client.js";
+import { PrismaService } from "../prisma/prisma.service.js";
+import type { AuthUserResponse } from "../auth/auth.types.js";
 import { mergeMap, from, type Observable } from "rxjs";
 
 type AuditRequest = {

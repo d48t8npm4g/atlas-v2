@@ -1,4 +1,4 @@
-import { AnalysisStatus, CoaStatus } from "@prisma/client";
+import { AnalysisStatus, CoaStatus } from "../../generated/prisma/client.js";
 import {
   IsEnum,
   IsNotEmpty,

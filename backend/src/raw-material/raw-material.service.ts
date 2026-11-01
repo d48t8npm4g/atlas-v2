@@ -9,11 +9,11 @@ import {
   CoaStatus,
   ProductionBatchStatus,
   Prisma,
-} from "@prisma/client";
+} from "../generated/prisma/client.js";
 
-import { PrismaService } from "../prisma/prisma.service";
-import { CreateRawMaterialDto } from "./dto/create-raw-material.dto";
-import { UpdateRawMaterialDto } from "./dto/update-raw-material.dto";
+import { PrismaService } from "../prisma/prisma.service.js";
+import { CreateRawMaterialDto } from "./dto/create-raw-material.dto.js";
+import { UpdateRawMaterialDto } from "./dto/update-raw-material.dto.js";
 
 interface FindAllRawMaterialsParams {
   search?: string;

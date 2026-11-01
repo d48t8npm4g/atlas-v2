@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import type { Request } from 'express';
-import type { AuthUserResponse } from './auth.types';
+import type { AuthUserResponse } from './auth.types.js';
 
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {

@@ -1,5 +1,5 @@
 import { IsBoolean, IsEnum, ValidateIf } from "class-validator";
-import { UserRole } from "@prisma/client";
+import { UserRole } from "../../generated/prisma/client.js";
 
 export class UpdateUserDto {
   @ValidateIf((_object, value) => value !== undefined)

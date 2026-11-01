@@ -2,10 +2,10 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import type { Request } from 'express';
-import { getJwtSecret } from '../config/jwt-secret';
-import { PrismaService } from '../prisma/prisma.service';
-import { AUTH_COOKIE_NAME } from './auth-cookie';
-import type { AuthUserResponse } from './auth.types';
+import { getJwtSecret } from '../config/jwt-secret.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { AUTH_COOKIE_NAME } from './auth-cookie.js';
+import type { AuthUserResponse } from './auth.types.js';
 
 type JwtPayload = {
   sub: string;

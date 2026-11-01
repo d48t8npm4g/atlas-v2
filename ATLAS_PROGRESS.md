@@ -16,7 +16,9 @@ Son güncelleme: 2026-11-01
 - Compose volume'u `ATLAS_POSTGRES_DATA_VOLUME` ile seçiliyor; yerel `.env` mevcut veritabanı volume'una yönlendirildi. `backend/.env` Git dışı kalıyor; doğru parola, Docker URL ve iki yerel CORS origin'i ayarlı.
 - Migrator servisi 10 migration'ı başarıyla doğruladı/uyguladı. API ve PostgreSQL container'ları Compose'ta `healthy`; `/health` canlı veritabanından `connected` döndürüyor.
 - Prisma CLI ve `@prisma/client` sürümleri `6.19.3` olarak sabitlendi; önceki istemci/CLI sürüm farkı giderildi. Client yeniden üretildi, backend üretim derlemesi ve 10 migration için `prisma migrate status` başarılı oldu. Compose API ve migrator imajları yeniden oluşturuldu; migration container'ı tamamlandı ve API yeniden başlatıldı.
-- Prisma 7'ye geçiş ayrı bir iş olarak bırakıldı: v7 için ESM, PostgreSQL driver adapter, generator çıktısı ve Prisma config değişiklikleri gerekiyor. Mevcut çalışan 6.x hattında sürüm uyumsuzluğunu gidermek seçildi.
+- Backend Prisma ORM `7.10.1`'e yükseltildi: yeni `prisma-client` generator'ı, özel ve Git dışı client çıktı yolu, Prisma config datasource URL'i, ESM import yolları ve PostgreSQL `@prisma/adapter-pg` bağlantısı ayarlandı. Admin oluşturma komutu `tsx` ile çalışacak şekilde uyarlandı; connection pool zaman aşımı/idle değerleri önceki davranışa yakın tutuldu.
+- Prisma 7 geçişi veritabanı şemasını değiştirmedi. Prisma 7 migrate status mevcut 10 migration'ın güncel olduğunu gösterdi; Compose migrator başarıyla tamamlandı, Prisma 7 API ve PostgreSQL `healthy`, `/health` `database: connected` döndürüyor. Üretim arama endpoint'i oturumsuz istek için beklenen `401` verdi; frontend `localhost:3000` HTTP 200.
+- Güncel Prisma 7 lockfile'ına uyumlu güvenlik güncellemeleri uygulandı. `npm audit --omit=dev` ve Docker runtime audit'i 0 açık gösteriyor. Geliştirme/migrator bağımlılıklarında kalan tek yüksek uyarı için otomatik çözüm Nest CLI ana sürümünü yükseltmeyi gerektirdiğinden ayrı değerlendirmeye bırakıldı.
 - Üst bardaki işlevsiz arama alanı gerçek Atlas aramasına dönüştürüldü: hammaddelerde ad/lot/tedarikçi, üretimde parti no/ürün adına göre debounced sonuçlar geliyor; sonuçlar klavyeyle seçilebiliyor. Üretim arama endpoint'i oturum koruması altında ve en fazla 6 kayıt döndürüyor.
 - Arama değişikliğinden sonra backend derlemesi, frontend TypeScript ve ilgili ESLint kontrolleri başarılı. Yenilenen API ve PostgreSQL Compose'ta `healthy`; `/health` veritabanını `connected` bildiriyor. Arama endpoint'i oturumsuz istekte beklenen `401` yanıtını veriyor; frontend `localhost:3000` HTTP 200.
 - Frontend `localhost:3000` HTTP 200 veriyor; Cursor önizlemesinde giriş ekranı sunucu/veritabanı durumunu “connected” gösteriyor. Backend `localhost:3001` HTTP 200 veriyor.
@@ -57,7 +59,7 @@ Son güncelleme: 2026-11-01
 - Prisma CLI ve istemci `6.19.3` sürümünde eşitlendi; client generate, backend build, frontend `tsc --noEmit` ve migration durumu kontrolleri başarılı.
 - Docker Compose dağıtım profiline kalıcı COA volume’u, health check ve API’den önce çalışan tek seferlik migration servisi eklendi; Compose yapılandırması doğrulandı.
 - `atlas-backend:local` API imajı ve `atlas-migrator:local` migration imajı oluşturuldu. Runtime imajında Prisma Client ve yazılabilir COA dizini var; Prisma CLI/config zinciri ve kaynak dosyaları runtime katmanından çıkarıldı.
-- Multer ve js-yaml güvenli sürümlere kilitlendi. Migration imajında kalan üç yüksek Prisma CLI uyarısını kaldırmak için Prisma 7 ana sürüm geçişi gerekiyor; API runtime imajı bu CLI paketlerini içermiyor.
+- Multer ve js-yaml güvenli sürümlere kilitlendi. Prisma 7 sonrası production API imajı Prisma CLI ve derleme araçlarını içermiyor; runtime bağımlılık audit'i temiz.
 - `start:prod` komutu gerçek Nest derleme çıktısı olan `dist/src/main.js` yoluna düzeltildi.
 - `git diff --check` başarılı; yalnızca mevcut satır sonu uyarıları görüldü.
 - 2026-11-01 tarihinde sayfa rotaları (`/dashboard`, `/raw-materials`, `/production`, `/quality`, `/warehouse`, `/settings/audit`) ve backend kök adresi HTTP 200 döndü.
@@ -67,4 +69,5 @@ Son güncelleme: 2026-11-01
 
 - E-posta tabanlı hesap kurtarma için posta sağlayıcısı/SMTP yapılandırması henüz yok; şu an yönetici geçici parola akışı kullanılabilir.
 - Gerçek kullanıcı oturumuyla ana ekranları ve COA yükleme/indirme akışını uçtan uca gözden geçir.
-- Migrator imajındaki üç yüksek Prisma CLI güvenlik uyarısı için Prisma 7 geçişini ayrı ve yedekli biçimde ele al.
+- Kalan geliştirme/migrator bağımlılığı audit uyarısını major Nest CLI yükseltmesi olmadan çözmenin yolunu ayrıca incele.
+- Gerçek kullanıcı oturumuyla ana ekranları ve COA yükleme/indirme akışını uçtan uca gözden geçir.

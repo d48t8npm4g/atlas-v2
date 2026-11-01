@@ -12,10 +12,10 @@ import {
   MaterialReleaseStatus,
   AnalysisStatus,
   Prisma,
-} from "@prisma/client";
+} from "../generated/prisma/client.js";
 
-import { PrismaService } from "../prisma/prisma.service";
-import { CreateCoaDto } from "./dto/create-coa.dto";
+import { PrismaService } from "../prisma/prisma.service.js";
+import { CreateCoaDto } from "./dto/create-coa.dto.js";
 
 @Injectable()
 export class CoaService {

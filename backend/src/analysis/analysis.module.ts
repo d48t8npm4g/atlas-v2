@@ -1,7 +1,7 @@
 import { Module } from "@nestjs/common";
-import { AnalysisController } from "./analysis.controller";
-import { AnalysisService } from "./analysis.service";
-import { RolesGuard } from "../auth/roles.guard";
+import { AnalysisController } from "./analysis.controller.js";
+import { AnalysisService } from "./analysis.service.js";
+import { RolesGuard } from "../auth/roles.guard.js";
 
 @Module({
   controllers: [AnalysisController],
