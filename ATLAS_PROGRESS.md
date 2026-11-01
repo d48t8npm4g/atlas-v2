@@ -15,6 +15,8 @@ Son güncelleme: 2026-11-01
 - PostgreSQL 17 aynı adsız volume korunarak Compose yönetimine taşındı; mevcut API ve DB portları yalnızca `127.0.0.1`'e bağlı.
 - Compose volume'u `ATLAS_POSTGRES_DATA_VOLUME` ile seçiliyor; yerel `.env` mevcut veritabanı volume'una yönlendirildi. `backend/.env` Git dışı kalıyor; doğru parola, Docker URL ve iki yerel CORS origin'i ayarlı.
 - Migrator servisi 10 migration'ı başarıyla doğruladı/uyguladı. API ve PostgreSQL container'ları Compose'ta `healthy`; `/health` canlı veritabanından `connected` döndürüyor.
+- Prisma CLI ve `@prisma/client` sürümleri `6.19.3` olarak sabitlendi; önceki istemci/CLI sürüm farkı giderildi. Client yeniden üretildi, backend üretim derlemesi ve 10 migration için `prisma migrate status` başarılı oldu. Compose API ve migrator imajları yeniden oluşturuldu; migration container'ı tamamlandı ve API yeniden başlatıldı.
+- Prisma 7'ye geçiş ayrı bir iş olarak bırakıldı: v7 için ESM, PostgreSQL driver adapter, generator çıktısı ve Prisma config değişiklikleri gerekiyor. Mevcut çalışan 6.x hattında sürüm uyumsuzluğunu gidermek seçildi.
 - Frontend `localhost:3000` HTTP 200 veriyor; Cursor önizlemesinde giriş ekranı sunucu/veritabanı durumunu “connected” gösteriyor. Backend `localhost:3001` HTTP 200 veriyor.
 - Giriş ekranındaki “Check again” düğmesi, ilk bağlantı kontrolü başarısızsa sayfayı yenilemeden health kontrolünü yeniden çalıştırıyor.
 - Geçiş öncesi `atlas-postgres-loopback` ve eski `atlas-postgres-preserved` container'ları silinmeden durduruldu; geri dönüş için korunuyor. COA host dizininde dosya yoktu; Compose kalıcı COA volume'unu oluşturdu.
@@ -50,6 +52,7 @@ Son güncelleme: 2026-11-01
 - Frontend TypeScript kontrolü başarılı.
 - Audit Log sayfalaması eklendikten sonra backend derlemesi ve frontend TypeScript kontrolü tekrar başarılı.
 - Yönetici geçici parola akışı eklendi; şema değişikliği yerel veritabanına uygulandı, backend derlemesi ve frontend TypeScript kontrolü başarılı.
+- Prisma CLI ve istemci `6.19.3` sürümünde eşitlendi; client generate, backend build, frontend `tsc --noEmit` ve migration durumu kontrolleri başarılı.
 - Docker Compose dağıtım profiline kalıcı COA volume’u, health check ve API’den önce çalışan tek seferlik migration servisi eklendi; Compose yapılandırması doğrulandı.
 - `atlas-backend:local` API imajı ve `atlas-migrator:local` migration imajı oluşturuldu. Runtime imajında Prisma Client ve yazılabilir COA dizini var; Prisma CLI/config zinciri ve kaynak dosyaları runtime katmanından çıkarıldı.
 - Multer ve js-yaml güvenli sürümlere kilitlendi. Migration imajında kalan üç yüksek Prisma CLI uyarısını kaldırmak için Prisma 7 ana sürüm geçişi gerekiyor; API runtime imajı bu CLI paketlerini içermiyor.
