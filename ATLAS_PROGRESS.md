@@ -1,6 +1,6 @@
 # Atlas — İlerleme Notları
 
-Son güncelleme: 2026-11-01
+Son güncelleme: 2026-11-02
 
 ## Bu oturumda devam edilenler
 
@@ -18,7 +18,7 @@ Son güncelleme: 2026-11-01
 - Prisma CLI ve `@prisma/client` sürümleri `6.19.3` olarak sabitlendi; önceki istemci/CLI sürüm farkı giderildi. Client yeniden üretildi, backend üretim derlemesi ve 10 migration için `prisma migrate status` başarılı oldu. Compose API ve migrator imajları yeniden oluşturuldu; migration container'ı tamamlandı ve API yeniden başlatıldı.
 - Backend Prisma ORM `7.10.1`'e yükseltildi: yeni `prisma-client` generator'ı, özel ve Git dışı client çıktı yolu, Prisma config datasource URL'i, ESM import yolları ve PostgreSQL `@prisma/adapter-pg` bağlantısı ayarlandı. Admin oluşturma komutu `tsx` ile çalışacak şekilde uyarlandı; connection pool zaman aşımı/idle değerleri önceki davranışa yakın tutuldu.
 - Prisma 7 geçişi veritabanı şemasını değiştirmedi. Prisma 7 migrate status mevcut 10 migration'ın güncel olduğunu gösterdi; Compose migrator başarıyla tamamlandı, Prisma 7 API ve PostgreSQL `healthy`, `/health` `database: connected` döndürüyor. Üretim arama endpoint'i oturumsuz istek için beklenen `401` verdi; frontend `localhost:3000` HTTP 200.
-- Güncel Prisma 7 lockfile'ına uyumlu güvenlik güncellemeleri uygulandı. `npm audit --omit=dev` ve Docker runtime audit'i 0 açık gösteriyor. Geliştirme/migrator bağımlılıklarında kalan tek yüksek uyarı için otomatik çözüm Nest CLI ana sürümünü yükseltmeyi gerektirdiğinden ayrı değerlendirmeye bırakıldı.
+- Güncel Prisma 7 lockfile'ına güvenlik güncellemeleri uygulandı; `brace-expansion@1.1.x` yamalı `1.1.21` sürümüne override edildi. `npm audit --omit=dev` ve Docker runtime audit'i 0 açık gösteriyor. Tam geliştirme bağımlılık ağacında yüksek/kritik uyarı kalmadı; 34 düşük/orta seviye advisory için ayrı değerlendirme gerekiyor.
 - Üst bardaki işlevsiz arama alanı gerçek Atlas aramasına dönüştürüldü: hammaddelerde ad/lot/tedarikçi, üretimde parti no/ürün adına göre debounced sonuçlar geliyor; sonuçlar klavyeyle seçilebiliyor. Üretim arama endpoint'i oturum koruması altında ve en fazla 6 kayıt döndürüyor.
 - Arama değişikliğinden sonra backend derlemesi, frontend TypeScript ve ilgili ESLint kontrolleri başarılı. Yenilenen API ve PostgreSQL Compose'ta `healthy`; `/health` veritabanını `connected` bildiriyor. Arama endpoint'i oturumsuz istekte beklenen `401` yanıtını veriyor; frontend `localhost:3000` HTTP 200.
 - Frontend `localhost:3000` HTTP 200 veriyor; Cursor önizlemesinde giriş ekranı sunucu/veritabanı durumunu “connected” gösteriyor. Backend `localhost:3001` HTTP 200 veriyor.
@@ -69,5 +69,5 @@ Son güncelleme: 2026-11-01
 
 - E-posta tabanlı hesap kurtarma için posta sağlayıcısı/SMTP yapılandırması henüz yok; şu an yönetici geçici parola akışı kullanılabilir.
 - Gerçek kullanıcı oturumuyla ana ekranları ve COA yükleme/indirme akışını uçtan uca gözden geçir.
-- Kalan geliştirme/migrator bağımlılığı audit uyarısını major Nest CLI yükseltmesi olmadan çözmenin yolunu ayrıca incele.
+- Geliştirme bağımlılık ağacındaki 34 düşük/orta seviye advisory'yi major Nest/Jest yükseltmeleri yapmadan gözden geçir.
 - Gerçek kullanıcı oturumuyla ana ekranları ve COA yükleme/indirme akışını uçtan uca gözden geçir.
