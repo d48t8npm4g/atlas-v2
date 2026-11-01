@@ -4,6 +4,9 @@ Son güncelleme: 2026-11-02
 
 ## Bu oturumda devam edilenler
 
+- Giriş ekranı GET ile form gönderimini engelleyecek şekilde güncellendi; eski URL'de kalan e-posta/parola query parametrelerini açılır açılmaz adres çubuğundan temizliyor.
+- SMTP'siz yerel kurtarma için yalnızca aktif ADMIN hesabına izin veren, yeni parolayı yıldızlı terminal girdisiyle alan `npm run admin:password:reset` komutu eklendi. Oturumları iptal ediyor ve CLI kurtarma denetim kaydı yazıyor.
+
 - Parola kurtarma akışı eklendi: herkese aynı yanıtı dönen ve e-posta/IP bazında sınırlandırılan istek endpoint'i, SHA-256 hash'i dışında token saklamayan 30 dakikalık tek kullanımlık reset bağlantısı, başarıda oturumları iptal etme ve denetim kaydı.
 - SMTP ile teslim için yapılandırılabilir `MailService` eklendi. Kimlik bilgileri yalnızca yerel ortam değişkenlerinde tutuluyor; SMTP yoksa API kullanıcı varlığını açığa çıkarmadan genel yanıt dönüyor. Frontend'de `/forgot-password` ve `/reset-password` sayfaları giriş ekranına bağlandı.
 - Veritabanına `PasswordResetToken` tablosu için geriye uyumlu migration eklendi. Kod derleme ve canlı migration doğrulamaları henüz yapılacak.

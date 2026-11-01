@@ -68,6 +68,8 @@ See [ATLAS_PROGRESS.md](ATLAS_PROGRESS.md) for completed work, verification note
 
 After signing in as the initial admin, use **User Management** in the sidebar to create operator, viewer, or additional admin accounts, deactivate or reactivate users, and reset another user's password. A reset invalidates their active sessions and requires them to set a new password at their next sign-in; share the temporary password through a private channel.
 
+If the initial administrator cannot sign in and SMTP password recovery is unavailable, run `npm run admin:password:reset` from `backend/`. The command only accepts an active admin account and reads the replacement password without displaying it; do not paste passwords into chat or command arguments.
+
 ## Access roles
 
 - **ADMIN** can read and edit records, and delete records.

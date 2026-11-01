@@ -33,6 +33,23 @@ export default function LoginForm() {
   const [healthCheckAttempt, setHealthCheckAttempt] = useState(0);
 
   useEffect(() => {
+    const currentUrl = new URL(window.location.href);
+    const hadCredentialParams =
+      currentUrl.searchParams.has("email") ||
+      currentUrl.searchParams.has("password");
+
+    if (hadCredentialParams) {
+      currentUrl.searchParams.delete("email");
+      currentUrl.searchParams.delete("password");
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`,
+      );
+    }
+  }, []);
+
+  useEffect(() => {
     let active = true;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 5000);
@@ -164,7 +181,11 @@ export default function LoginForm() {
           )}
         </div>
 
-        <form className="space-y-6" onSubmit={handleSubmit}>
+        <form
+          className="space-y-6"
+          method="post"
+          onSubmit={handleSubmit}
+        >
           <div>
             <label
               className="mb-2 block text-sm font-medium text-zinc-300"
