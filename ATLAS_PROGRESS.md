@@ -16,6 +16,7 @@ Son güncelleme: 2026-11-01
 - Compose volume'u `ATLAS_POSTGRES_DATA_VOLUME` ile seçiliyor; yerel `.env` mevcut veritabanı volume'una yönlendirildi. `backend/.env` Git dışı kalıyor; doğru parola, Docker URL ve iki yerel CORS origin'i ayarlı.
 - Migrator servisi 10 migration'ı başarıyla doğruladı/uyguladı. API ve PostgreSQL container'ları Compose'ta `healthy`; `/health` canlı veritabanından `connected` döndürüyor.
 - Frontend `localhost:3000` HTTP 200 veriyor; Cursor önizlemesinde giriş ekranı sunucu/veritabanı durumunu “connected” gösteriyor. Backend `localhost:3001` HTTP 200 veriyor.
+- Giriş ekranındaki “Check again” düğmesi, ilk bağlantı kontrolü başarısızsa sayfayı yenilemeden health kontrolünü yeniden çalıştırıyor.
 - Geçiş öncesi `atlas-postgres-loopback` ve eski `atlas-postgres-preserved` container'ları silinmeden durduruldu; geri dönüş için korunuyor. COA host dizininde dosya yoktu; Compose kalıcı COA volume'unu oluşturdu.
 - Gerçek kullanıcı girişi ve COA yükleme/indirme uçtan uca akışı henüz doğrulanmadı.
 

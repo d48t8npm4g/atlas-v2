@@ -29,6 +29,7 @@ export default function LoginForm() {
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
+  const [healthCheckAttempt, setHealthCheckAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -62,7 +63,7 @@ export default function LoginForm() {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, []);
+  }, [healthCheckAttempt]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -126,27 +127,41 @@ export default function LoginForm() {
           </p>
         </div>
 
-        <p
-          aria-live="polite"
-          className="mb-6 flex items-center justify-center gap-2 text-xs text-zinc-400"
-          role="status"
-        >
-          <span
-            aria-hidden="true"
-            className={`h-2 w-2 rounded-full ${
-              backendStatus === "connected"
-                ? "bg-emerald-400"
-                : backendStatus === "unavailable"
-                  ? "bg-red-400"
-                  : "animate-pulse bg-amber-400"
-            }`}
-          />
-          {backendStatus === "connected"
-            ? "Server and database connected"
-            : backendStatus === "unavailable"
-              ? "Server or database unavailable"
-              : "Checking server and database…"}
-        </p>
+        <div className="mb-6 flex min-h-5 items-center justify-center gap-3">
+          <p
+            aria-live="polite"
+            className="flex items-center gap-2 text-xs text-zinc-400"
+            role="status"
+          >
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 rounded-full ${
+                backendStatus === "connected"
+                  ? "bg-emerald-400"
+                  : backendStatus === "unavailable"
+                    ? "bg-red-400"
+                    : "animate-pulse bg-amber-400"
+              }`}
+            />
+            {backendStatus === "connected"
+              ? "Server and database connected"
+              : backendStatus === "unavailable"
+                ? "Server or database unavailable"
+                : "Checking server and database…"}
+          </p>
+          {backendStatus === "unavailable" && (
+            <button
+              className="text-xs font-medium text-blue-400 transition hover:text-blue-300"
+              onClick={() => {
+                setBackendStatus("checking");
+                setHealthCheckAttempt((attempt) => attempt + 1);
+              }}
+              type="button"
+            >
+              Check again
+            </button>
+          )}
+        </div>
 
         <form className="space-y-6" onSubmit={handleSubmit}>
           <div>
