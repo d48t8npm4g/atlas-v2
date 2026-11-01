@@ -8,7 +8,13 @@ Son güncelleme: 2026-11-01
 - Aktif dashboard gerçek envanter ve üretim API verilerini kullanıyor. Hiçbir yerde kullanılmayan eski dashboard prototipleri sahte stok/üretim rakamları ve AI çevrimiçi mesajı gösteriyordu; bu yanıltıcı kaynak dosyaları kaldırıldı.
 - Frontend takılmış Next.js süreci yeniden başlatıldı; Cursor tarayıcısında Atlas giriş ekranı ve ayrı sekmede backend kök sağlık yanıtı (`status: Running`) açıldı.
 - Backend üretim derlemesi ve frontend TypeScript kontrolü başarılı.
-- Yerel Docker daemon erişimi bu oturumun terminalinden sağlanamadı; ayrıca `backend/.env` içinde Compose'un zorunlu tuttuğu `POSTGRES_PASSWORD` ayarı yok. Bu nedenle veritabanı başlatılamadı. Backend kök sağlık adresi çalışıyor, ancak veritabanına bağlı ekran/işlemler ve oturumlu E2E akışı doğrulanamadı.
+- PostgreSQL 17 `atlas-postgres` container'ı zaten çalışıyordu; `prisma migrate status` 10 migration'ın tamamının uygulanmış olduğunu doğruladı.
+- `GET /health` eklendi; `SELECT 1` ile veritabanı bağlantısını denetliyor, bağlantı yoksa 503 dönüyor. Docker Compose API health check'i bu endpoint'i kullanıyor. Canlı endpoint `200` ve `database: connected` döndürdü.
+- Giriş ekranı yüklenirken `/health` kontrolü yapıp backend/veritabanı durumunu gösteriyor; kontrol 5 saniyede zaman aşımına uğruyor ve bileşen kapanınca iptal ediliyor.
+- Backend üretim derlemesi, frontend TypeScript kontrolü ve Compose YAML kontrolü başarılı.
+- PostgreSQL container'ı çalışırken Prisma migration durumu güncel: 10 migration bulundu, şema güncel.
+- Mevcut `atlas-postgres` container'ı Compose tarafından oluşturulmamış; adsız Docker volume kullanıyor ve 5432 portu tüm host arayüzlerinde yayınlanmış. Var olan veriyi korumak için bu container yeniden oluşturulmadı. `backend/.env` içinde Compose için gereken `POSTGRES_PASSWORD` ayrıca tanımlı değil.
+- Giriş ekranı ve API sağlığı açıldı; gerçek kullanıcı girişi ve COA yükleme/indirme uçtan uca akışı henüz doğrulanmadı.
 
 ## Tamamlananlar
 
@@ -52,4 +58,5 @@ Son güncelleme: 2026-11-01
 
 - E-posta tabanlı hesap kurtarma için posta sağlayıcısı/SMTP yapılandırması henüz yok; şu an yönetici geçici parola akışı kullanılabilir.
 - Gerçek kullanıcı oturumuyla ana ekranları ve COA yükleme/indirme akışını uçtan uca gözden geçir.
-- Yerel `.env` için doğru PostgreSQL parolasını ayarla ve Docker Desktop/yerel PostgreSQL erişimini aç; migration durumunu ve veritabanına bağlı akışları doğrula, sonra oturumlu tarayıcı incelemesini tamamla.
+- Mevcut adsız PostgreSQL volume'unu koruyarak Compose yönetimine alma planını hazırla; loopback port bağını uygula, `.env` için doğru parola ayarını tamamla ve yedek almadan container/volume silme.
+- SMTP sağlayıcısı olmadan e-posta ile hesap kurtarma tamamlanamaz; sağlayıcı ayarları eklenince akışı uygula.

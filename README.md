@@ -68,7 +68,7 @@ After signing in as the initial admin, use **User Management** in the sidebar to
 - **OPERATOR** can read and perform routine stock, quality, and production operations.
 - **VIEWER** can read records only.
 
-All data APIs require a signed-in user. The health endpoint at `http://localhost:3001/` remains public.
+All data APIs require a signed-in user. The service status endpoint at `http://localhost:3001/` and the database-aware health endpoint at `http://localhost:3001/health` remain public.
 
 ## Build
 

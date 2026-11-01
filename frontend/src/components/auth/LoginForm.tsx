@@ -1,12 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { API_BASE_URL, apiFetch } from "@/lib/api";
 
 type ApiError = {
   message?: string | string[];
 };
+
+type BackendStatus = "checking" | "connected" | "unavailable";
 
 function getErrorMessage(payload: ApiError): string {
   if (Array.isArray(payload.message)) {
@@ -26,6 +28,41 @@ export default function LoginForm() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
+
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 5000);
+
+    apiFetch(`${API_BASE_URL}/health`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const health = (await response.json().catch(() => ({}))) as {
+          database?: string;
+        };
+
+        if (active) {
+          setBackendStatus(
+            response.ok && health.database === "connected"
+              ? "connected"
+              : "unavailable",
+          );
+        }
+      })
+      .catch(() => {
+        if (active) setBackendStatus("unavailable");
+      })
+      .finally(() => window.clearTimeout(timeout));
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -88,6 +125,28 @@ export default function LoginForm() {
             Factory Operating System
           </p>
         </div>
+
+        <p
+          aria-live="polite"
+          className="mb-6 flex items-center justify-center gap-2 text-xs text-zinc-400"
+          role="status"
+        >
+          <span
+            aria-hidden="true"
+            className={`h-2 w-2 rounded-full ${
+              backendStatus === "connected"
+                ? "bg-emerald-400"
+                : backendStatus === "unavailable"
+                  ? "bg-red-400"
+                  : "animate-pulse bg-amber-400"
+            }`}
+          />
+          {backendStatus === "connected"
+            ? "Server and database connected"
+            : backendStatus === "unavailable"
+              ? "Server or database unavailable"
+              : "Checking server and database…"}
+        </p>
 
         <form className="space-y-6" onSubmit={handleSubmit}>
           <div>

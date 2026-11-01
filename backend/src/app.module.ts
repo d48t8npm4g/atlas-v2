@@ -12,6 +12,7 @@ import { AnalysisModule } from "./analysis/analysis.module";
 import { ProductionBatchModule } from "./production-batch/production-batch.module";
 import { StockMovementModule } from "./stock-movement/stock-movement.module";
 import { AuditInterceptor } from "./audit/audit.interceptor";
+import { HealthController } from "./health/health.controller";
 
 @Module({
   imports: [
@@ -23,7 +24,7 @@ import { AuditInterceptor } from "./audit/audit.interceptor";
     ProductionBatchModule,
     StockMovementModule,
   ],
-  controllers: [AppController],
+  controllers: [AppController, HealthController],
   providers: [AppService, { provide: APP_INTERCEPTOR, useClass: AuditInterceptor }],
 })
 export class AppModule {}
