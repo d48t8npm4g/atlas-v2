@@ -2,6 +2,14 @@
 
 Son güncelleme: 2026-11-01
 
+## Bu oturumda devam edilenler
+
+- Backend `localhost:3001`, frontend `localhost:3000` geliştirme sunucuları başlatıldı. Backend Nest uygulaması tüm modüllerini ve API rotalarını kaydedip başarıyla açıldı; frontend TypeScript kontrolü temiz.
+- Aktif dashboard gerçek envanter ve üretim API verilerini kullanıyor. Hiçbir yerde kullanılmayan eski dashboard prototipleri sahte stok/üretim rakamları ve AI çevrimiçi mesajı gösteriyordu; bu yanıltıcı kaynak dosyaları kaldırıldı.
+- Frontend takılmış Next.js süreci yeniden başlatıldı; Cursor tarayıcısında Atlas giriş ekranı ve ayrı sekmede backend kök sağlık yanıtı (`status: Running`) açıldı.
+- Backend üretim derlemesi ve frontend TypeScript kontrolü başarılı.
+- Yerel Docker daemon erişimi bu oturumun terminalinden sağlanamadı; ayrıca `backend/.env` içinde Compose'un zorunlu tuttuğu `POSTGRES_PASSWORD` ayarı yok. Bu nedenle veritabanı başlatılamadı. Backend kök sağlık adresi çalışıyor, ancak veritabanına bağlı ekran/işlemler ve oturumlu E2E akışı doğrulanamadı.
+
 ## Tamamlananlar
 
 ### Erişim ve hesap güvenliği
@@ -44,3 +52,4 @@ Son güncelleme: 2026-11-01
 
 - E-posta tabanlı hesap kurtarma için posta sağlayıcısı/SMTP yapılandırması henüz yok; şu an yönetici geçici parola akışı kullanılabilir.
 - Gerçek kullanıcı oturumuyla ana ekranları ve COA yükleme/indirme akışını uçtan uca gözden geçir.
+- Yerel `.env` için doğru PostgreSQL parolasını ayarla ve Docker Desktop/yerel PostgreSQL erişimini aç; migration durumunu ve veritabanına bağlı akışları doğrula, sonra oturumlu tarayıcı incelemesini tamamla.
