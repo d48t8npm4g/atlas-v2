@@ -38,12 +38,20 @@ function titleFromPath(pathname: string) {
     return "AI Assistant";
   }
 
-  if (pathname === "/settings/users") {
+  if (pathname === "/settings/users" || pathname.startsWith("/settings/users/")) {
     return "User Management";
   }
 
-  if (pathname === "/settings/account") {
+  if (pathname === "/settings/account" || pathname.startsWith("/settings/account/")) {
     return "My Account";
+  }
+
+  if (pathname === "/settings/audit" || pathname.startsWith("/settings/audit/")) {
+    return "Audit Log";
+  }
+
+  if (pathname === "/settings" || pathname.startsWith("/settings/")) {
+    return "Settings";
   }
 
   return "Atlas";
