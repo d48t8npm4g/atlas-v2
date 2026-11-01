@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 import { API_BASE_URL, apiFetch } from "@/lib/api";
 
@@ -182,6 +183,14 @@ export default function LoginForm() {
               type="email"
               value={email}
             />
+            <div className="mt-2 text-right">
+              <Link
+                className="text-sm text-blue-400 transition hover:text-blue-300"
+                href="/forgot-password"
+              >
+                Forgot password?
+              </Link>
+            </div>
           </div>
 
           <div>

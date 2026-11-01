@@ -52,6 +52,8 @@ Atlas is a factory operations app with a Next.js frontend and a NestJS API backe
 
 Open [http://localhost:3000](http://localhost:3000). The API listens on port `3001`. Set `NEXT_PUBLIC_API_URL` in `frontend/.env.local` if the API is hosted at another address; the default is `http://localhost:3001`.
 
+To enable self-service password recovery, set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` in the local `backend/.env`, and set `FRONTEND_BASE_URL` to the frontend origin. Keep SMTP credentials out of Git. Production must use an HTTPS frontend URL. Without SMTP configuration, password reset requests still return the same generic response, but no email is sent.
+
 ## Backend deployment with Docker Compose
 
 The deployment profile runs the API and PostgreSQL on loopback ports. Set `DATABASE_URL_DOCKER` in `backend/.env` to connect the API container to `postgres`; URL-encode any special characters in the database password. Set `CORS_ORIGINS` to the public HTTPS origin serving the frontend. Place a TLS reverse proxy in front of the loopback API port, then start the services from the repository root:

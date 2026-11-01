@@ -4,6 +4,12 @@ Son güncelleme: 2026-11-02
 
 ## Bu oturumda devam edilenler
 
+- Parola kurtarma akışı eklendi: herkese aynı yanıtı dönen ve e-posta/IP bazında sınırlandırılan istek endpoint'i, SHA-256 hash'i dışında token saklamayan 30 dakikalık tek kullanımlık reset bağlantısı, başarıda oturumları iptal etme ve denetim kaydı.
+- SMTP ile teslim için yapılandırılabilir `MailService` eklendi. Kimlik bilgileri yalnızca yerel ortam değişkenlerinde tutuluyor; SMTP yoksa API kullanıcı varlığını açığa çıkarmadan genel yanıt dönüyor. Frontend'de `/forgot-password` ve `/reset-password` sayfaları giriş ekranına bağlandı.
+- Veritabanına `PasswordResetToken` tablosu için geriye uyumlu migration eklendi. Kod derleme ve canlı migration doğrulamaları henüz yapılacak.
+- `PasswordResetToken` migration'ı mevcut Atlas PostgreSQL veritabanına uygulandı; Prisma 11 migration'ı güncel buldu. Yeni backend/migrator Docker imajları oluşturulup API yenilendi; production bağımlılık audit'i 0 açık bildirdi.
+- Backend Nest build ve TypeScript kontrolü, frontend TypeScript ve değişen dosyaların ESLint kontrolü başarılı. `/`, `/forgot-password`, `/reset-password` ve `/health` HTTP 200; oturumsuz parola kurtarma isteği HTTP 202 ile genel yanıt döndürüyor. Test paketi çalıştırılmadı.
+
 - Backend `localhost:3001`, frontend `localhost:3000` geliştirme sunucuları başlatıldı. Backend Nest uygulaması tüm modüllerini ve API rotalarını kaydedip başarıyla açıldı; frontend TypeScript kontrolü temiz.
 - Aktif dashboard gerçek envanter ve üretim API verilerini kullanıyor. Hiçbir yerde kullanılmayan eski dashboard prototipleri sahte stok/üretim rakamları ve AI çevrimiçi mesajı gösteriyordu; bu yanıltıcı kaynak dosyaları kaldırıldı.
 - Frontend takılmış Next.js süreci yeniden başlatıldı; Cursor tarayıcısında Atlas giriş ekranı ve ayrı sekmede backend kök sağlık yanıtı (`status: Running`) açıldı.
@@ -23,6 +29,7 @@ Son güncelleme: 2026-11-02
 - Üst bardaki işlevsiz arama alanı gerçek Atlas aramasına dönüştürüldü: hammaddelerde ad/lot/tedarikçi, üretimde parti no/ürün adına göre debounced sonuçlar geliyor; sonuçlar klavyeyle seçilebiliyor. Üretim arama endpoint'i oturum koruması altında ve en fazla 6 kayıt döndürüyor.
 - Arama değişikliğinden sonra backend derlemesi, frontend TypeScript ve ilgili ESLint kontrolleri başarılı. Yenilenen API ve PostgreSQL Compose'ta `healthy`; `/health` veritabanını `connected` bildiriyor. Arama endpoint'i oturumsuz istekte beklenen `401` yanıtını veriyor; frontend `localhost:3000` HTTP 200.
 - Frontend `localhost:3000` HTTP 200 veriyor; Cursor önizlemesinde giriş ekranı sunucu/veritabanı durumunu “connected” gösteriyor. Backend `localhost:3001` HTTP 200 veriyor.
+- Parola kurtarma sayfaları ve anonim istek endpoint'i yeni backend ile yerel HTTP üzerinden kontrol edildi; gerçek SMTP ayarları olmadığı için e-posta teslimatı henüz doğrulanmadı.
 - Giriş ekranındaki “Check again” düğmesi, ilk bağlantı kontrolü başarısızsa sayfayı yenilemeden health kontrolünü yeniden çalıştırıyor.
 - Geçiş öncesi `atlas-postgres-loopback` ve eski `atlas-postgres-preserved` container'ları silinmeden durduruldu; geri dönüş için korunuyor. COA host dizininde dosya yoktu; Compose kalıcı COA volume'unu oluşturdu.
 - Gerçek kullanıcı girişi ve COA yükleme/indirme uçtan uca akışı henüz doğrulanmadı.
@@ -68,6 +75,6 @@ Son güncelleme: 2026-11-02
 
 ## Sıradaki işler
 
-- E-posta tabanlı hesap kurtarma için posta sağlayıcısı/SMTP yapılandırması henüz yok; şu an yönetici geçici parola akışı kullanılabilir.
+- Canlı parola kurtarma e-postası için dağıtım ortamına gerçek SMTP ayarlarını ekle ve sağlayıcıdan teslimatı doğrula.
 - Gerçek kullanıcı oturumuyla ana ekranları ve COA yükleme/indirme akışını uçtan uca gözden geçir.
 - Geliştirme bağımlılık ağacındaki 34 düşük/orta seviye advisory'yi major Nest/Jest yükseltmeleri yapmadan gözden geçir.

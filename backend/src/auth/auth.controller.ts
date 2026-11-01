@@ -31,6 +31,8 @@ import { CreateUserDto } from './dto/create-user.dto.js';
 import { UpdateUserDto } from './dto/update-user.dto.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
 import { ResetUserPasswordDto } from './dto/reset-user-password.dto.js';
+import { RequestPasswordResetDto } from './dto/request-password-reset.dto.js';
+import { ConfirmPasswordResetDto } from './dto/confirm-password-reset.dto.js';
 
 @Controller('auth')
 export class AuthController {
@@ -46,6 +48,26 @@ export class AuthController {
     const { token, user } = await this.authService.login(dto, request.ip);
     response.cookie(AUTH_COOKIE_NAME, token, getLoginCookieOptions());
     return user;
+  }
+
+  @Post('password-reset/request')
+  @HttpCode(202)
+  async requestPasswordReset(
+    @Body() dto: RequestPasswordResetDto,
+    @Req() request: Request,
+  ): Promise<{ message: string }> {
+    await this.authService.requestPasswordReset(dto.email, request.ip);
+    return {
+      message: 'If an active account exists for that email, reset instructions will be sent.',
+    };
+  }
+
+  @Post('password-reset/confirm')
+  @HttpCode(200)
+  confirmPasswordReset(
+    @Body() dto: ConfirmPasswordResetDto,
+  ): Promise<{ ok: true }> {
+    return this.authService.confirmPasswordReset(dto.token, dto.password);
   }
 
   @Post('logout')

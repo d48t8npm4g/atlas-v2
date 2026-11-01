@@ -4,11 +4,13 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { Prisma, UserRole } from '../generated/prisma/client.js';
 import * as argon2 from 'argon2';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -17,12 +19,14 @@ import type { CreateUserDto } from './dto/create-user.dto.js';
 import type { LoginDto } from './dto/login.dto.js';
 import type { UpdateUserDto } from './dto/update-user.dto.js';
 import type { ChangePasswordDto } from './dto/change-password.dto.js';
+import { MailService } from '../mail/mail.service.js';
 
 const INVALID_CREDENTIALS = 'Invalid credentials';
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_LOCK_MS = 15 * 60 * 1000;
 const EMAIL_FAILURE_LIMIT = 5;
 const IP_FAILURE_LIMIT = 20;
+const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
 const SAFE_USER_SELECT = {
   id: true,
   email: true,
@@ -36,10 +40,129 @@ const SAFE_USER_SELECT = {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
+    @Optional() private readonly mailService?: MailService,
   ) {}
+
+  async requestPasswordReset(email: string, clientIp?: string): Promise<void> {
+    const normalizedEmail = email.trim().toLowerCase();
+    const emailBucketKey = this.getLoginBucketKey(
+      `password-reset:email:${normalizedEmail}`,
+    );
+    const ipBucketKey = clientIp
+      ? this.getLoginBucketKey(`password-reset:ip:${clientIp}`)
+      : undefined;
+    const bucketKeys = [emailBucketKey, ...(ipBucketKey ? [ipBucketKey] : [])];
+    const now = new Date();
+    const lockedBuckets = await this.prisma.loginAttemptBucket.findMany({
+      where: { key: { in: bucketKeys }, lockedUntil: { gt: now } },
+      select: { key: true },
+    });
+
+    if (lockedBuckets.length > 0) return;
+
+    await this.recordLoginFailure(emailBucketKey, EMAIL_FAILURE_LIMIT, now);
+    if (ipBucketKey) {
+      await this.recordLoginFailure(ipBucketKey, IP_FAILURE_LIMIT, now);
+    }
+
+    if (this.mailService?.isConfigured()) {
+      void this.deliverPasswordReset(normalizedEmail).catch(() => {
+        this.logger.error('Password reset request could not be processed.');
+      });
+    }
+  }
+
+  async confirmPasswordReset(
+    token: string,
+    password: string,
+  ): Promise<{ ok: true }> {
+    const now = new Date();
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const resetToken = await this.prisma.passwordResetToken.findUnique({
+      where: { tokenHash },
+      include: { user: { select: { id: true, isActive: true } } },
+    });
+
+    if (
+      !resetToken ||
+      !resetToken.user.isActive ||
+      resetToken.expiresAt <= now
+    ) {
+      throw new BadRequestException(
+        'This password reset link is invalid or expired.',
+      );
+    }
+
+    const passwordHash = await argon2.hash(password);
+    await this.prisma.$transaction(async (transaction) => {
+      const claimed = await transaction.passwordResetToken.deleteMany({
+        where: { id: resetToken.id, expiresAt: { gt: now } },
+      });
+      if (claimed.count !== 1) {
+        throw new BadRequestException(
+          'This password reset link is invalid or expired.',
+        );
+      }
+
+      await transaction.user.update({
+        where: { id: resetToken.user.id },
+        data: {
+          passwordHash,
+          mustChangePassword: false,
+          authVersion: { increment: 1 },
+        },
+      });
+      await transaction.passwordResetToken.deleteMany({
+        where: { userId: resetToken.user.id },
+      });
+      await transaction.auditLog.create({
+        data: {
+          actorId: null,
+          action: 'PASSWORD_RESET',
+          entityType: 'USER',
+          entityId: resetToken.user.id,
+          after: { method: 'EMAIL' },
+        },
+      });
+    });
+
+    return { ok: true };
+  }
+
+  private async deliverPasswordReset(email: string): Promise<void> {
+    const user = await this.prisma.user.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' }, isActive: true },
+      select: { id: true, email: true, name: true },
+    });
+    if (!user) return;
+
+    const rawToken = randomBytes(32).toString('base64url');
+    const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+    const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS);
+
+    await this.prisma.$transaction([
+      this.prisma.passwordResetToken.deleteMany({ where: { userId: user.id } }),
+      this.prisma.passwordResetToken.create({
+        data: { userId: user.id, tokenHash, expiresAt },
+      }),
+    ]);
+
+    try {
+      await this.mailService?.sendPasswordResetEmail(
+        user.email,
+        user.name,
+        rawToken,
+      );
+    } catch {
+      await this.prisma.passwordResetToken.deleteMany({ where: { tokenHash } });
+      this.logger.error('Password reset email delivery failed.');
+    }
+  }
 
   findUsers() {
     return this.prisma.user.findMany({

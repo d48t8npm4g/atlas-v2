@@ -12,20 +12,23 @@ export default function ProtectedRoutes({
   const pathname = usePathname();
   const router = useRouter();
   const [authState, setAuthState] = useState<AuthState>("checking");
+  const [checkedPath, setCheckedPath] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const isPublicAuthRoute = ["/", "/forgot-password", "/reset-password"].includes(
+    pathname,
+  );
 
   useEffect(() => {
-    if (pathname === "/") {
-      setAuthState("authenticated");
+    if (isPublicAuthRoute) {
       return;
     }
 
     let isCurrent = true;
-    setAuthState("checking");
 
     apiFetch(`${API_BASE_URL}/auth/me`, { cache: "no-store" })
       .then(async (response) => {
         if (!isCurrent) return;
+        setCheckedPath(pathname);
 
         if (response.ok) {
           const user = (await response.json()) as {
@@ -52,19 +55,29 @@ export default function ProtectedRoutes({
         setAuthState("unavailable");
       })
       .catch(() => {
-        if (isCurrent) setAuthState("unavailable");
+        if (isCurrent) {
+          setCheckedPath(pathname);
+          setAuthState("unavailable");
+        }
       });
 
     return () => {
       isCurrent = false;
     };
-  }, [pathname, retryKey, router]);
+  }, [isPublicAuthRoute, pathname, retryKey, router]);
 
-  if (pathname === "/" || authState === "authenticated") {
+  const visibleAuthState =
+    isPublicAuthRoute
+      ? "authenticated"
+      : checkedPath === pathname
+        ? authState
+        : "checking";
+
+  if (visibleAuthState === "authenticated") {
     return children;
   }
 
-  if (authState === "unavailable") {
+  if (visibleAuthState === "unavailable") {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#09090B] px-6 text-center text-white">
         <div className="max-w-md">
@@ -91,7 +104,7 @@ export default function ProtectedRoutes({
       className="flex min-h-screen items-center justify-center bg-[#09090B] text-sm text-zinc-400"
       role="status"
     >
-      {authState === "redirecting"
+      {visibleAuthState === "redirecting"
         ? "Redirecting to sign in…"
         : "Checking session…"}
     </main>
