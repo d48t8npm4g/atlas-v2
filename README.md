@@ -11,11 +11,14 @@ Atlas is a factory operations app with a Next.js frontend and a NestJS API backe
 
 1. Copy `backend/.env.example` to `backend/.env`.
 2. Set `POSTGRES_PASSWORD`, put the same password in `DATABASE_URL`, and set `JWT_SECRET` to a random value of at least 32 characters. Keep `backend/.env` local; it is ignored by Git.
-3. Start PostgreSQL from the repository root:
+3. Create the persistent PostgreSQL volume once, then start PostgreSQL from the repository root:
 
    ```powershell
+   docker volume create atlas_postgres_data
    docker compose -f backend/docker-compose.yml up -d postgres
    ```
+
+   If `ATLAS_POSTGRES_DATA_VOLUME` in `backend/.env` has a different value, create that volume name instead. Existing database volumes can be selected there to preserve their data.
 
 4. In a terminal, install backend dependencies and apply migrations:
 

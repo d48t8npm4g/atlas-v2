@@ -69,4 +69,6 @@ services:
 
 volumes:
   atlas_postgres_data:
+    external: true
+    name: ${ATLAS_POSTGRES_DATA_VOLUME:-atlas_postgres_data}
   atlas_coa_data:

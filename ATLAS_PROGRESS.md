@@ -12,9 +12,12 @@ Son güncelleme: 2026-11-01
 - `GET /health` eklendi; `SELECT 1` ile veritabanı bağlantısını denetliyor, bağlantı yoksa 503 dönüyor. Docker Compose API health check'i bu endpoint'i kullanıyor. Canlı endpoint `200` ve `database: connected` döndürdü.
 - Giriş ekranı yüklenirken `/health` kontrolü yapıp backend/veritabanı durumunu gösteriyor; kontrol 5 saniyede zaman aşımına uğruyor ve bileşen kapanınca iptal ediliyor.
 - Backend üretim derlemesi, frontend TypeScript kontrolü ve Compose YAML kontrolü başarılı.
-- PostgreSQL container'ı çalışırken Prisma migration durumu güncel: 10 migration bulundu, şema güncel.
-- Mevcut `atlas-postgres` container'ı Compose tarafından oluşturulmamış; adsız Docker volume kullanıyor ve 5432 portu tüm host arayüzlerinde yayınlanmış. Var olan veriyi korumak için bu container yeniden oluşturulmadı. `backend/.env` içinde Compose için gereken `POSTGRES_PASSWORD` ayrıca tanımlı değil.
-- Giriş ekranı ve API sağlığı açıldı; gerçek kullanıcı girişi ve COA yükleme/indirme uçtan uca akışı henüz doğrulanmadı.
+- PostgreSQL 17 aynı adsız volume korunarak Compose yönetimine taşındı; mevcut API ve DB portları yalnızca `127.0.0.1`'e bağlı.
+- Compose volume'u `ATLAS_POSTGRES_DATA_VOLUME` ile seçiliyor; yerel `.env` mevcut veritabanı volume'una yönlendirildi. `backend/.env` Git dışı kalıyor; doğru parola, Docker URL ve iki yerel CORS origin'i ayarlı.
+- Migrator servisi 10 migration'ı başarıyla doğruladı/uyguladı. API ve PostgreSQL container'ları Compose'ta `healthy`; `/health` canlı veritabanından `connected` döndürüyor.
+- Frontend `localhost:3000` HTTP 200 veriyor; Cursor önizlemesinde giriş ekranı sunucu/veritabanı durumunu “connected” gösteriyor. Backend `localhost:3001` HTTP 200 veriyor.
+- Geçiş öncesi `atlas-postgres-loopback` ve eski `atlas-postgres-preserved` container'ları silinmeden durduruldu; geri dönüş için korunuyor. COA host dizininde dosya yoktu; Compose kalıcı COA volume'unu oluşturdu.
+- Gerçek kullanıcı girişi ve COA yükleme/indirme uçtan uca akışı henüz doğrulanmadı.
 
 ## Tamamlananlar
 
@@ -58,5 +61,4 @@ Son güncelleme: 2026-11-01
 
 - E-posta tabanlı hesap kurtarma için posta sağlayıcısı/SMTP yapılandırması henüz yok; şu an yönetici geçici parola akışı kullanılabilir.
 - Gerçek kullanıcı oturumuyla ana ekranları ve COA yükleme/indirme akışını uçtan uca gözden geçir.
-- Mevcut adsız PostgreSQL volume'unu koruyarak Compose yönetimine alma planını hazırla; loopback port bağını uygula, `.env` için doğru parola ayarını tamamla ve yedek almadan container/volume silme.
-- SMTP sağlayıcısı olmadan e-posta ile hesap kurtarma tamamlanamaz; sağlayıcı ayarları eklenince akışı uygula.
+- Migrator imajındaki üç yüksek Prisma CLI güvenlik uyarısı için Prisma 7 geçişini ayrı ve yedekli biçimde ele al.
