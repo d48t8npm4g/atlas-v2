@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
+import { randomBytes } from "node:crypto";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, UserRole } from "../generated/prisma/client.js";
 import * as argon2 from "argon2";
@@ -72,15 +73,30 @@ async function main(): Promise<void> {
   });
 
   try {
-    const prompts = createInterface({ input: stdin, output: stdout });
-    const email = (await prompts.question("Admin email to recover: "))
-      .trim()
-      .toLowerCase();
-    prompts.close();
+    const generateTemporaryPassword = process.argv.includes("--generate-temp");
+    const emailArgumentIndex = process.argv.indexOf("--email");
+    if (
+      generateTemporaryPassword &&
+      (emailArgumentIndex < 0 || !process.argv[emailArgumentIndex + 1])
+    ) {
+      throw new Error("Pass the admin email with --email.");
+    }
+    const email = generateTemporaryPassword
+      ? process.argv[emailArgumentIndex + 1].trim().toLowerCase()
+      : undefined;
+
+    let targetEmail = email;
+    if (!targetEmail) {
+      const prompts = createInterface({ input: stdin, output: stdout });
+      targetEmail = (await prompts.question("Admin email to recover: "))
+        .trim()
+        .toLowerCase();
+      prompts.close();
+    }
 
     const user = await prisma.user.findFirst({
       where: {
-        email: { equals: email, mode: "insensitive" },
+        email: { equals: targetEmail, mode: "insensitive" },
         role: UserRole.ADMIN,
         isActive: true,
       },
@@ -90,8 +106,12 @@ async function main(): Promise<void> {
       throw new Error("No active admin account matches that email.");
     }
 
-    const password = await askHidden("New password (12+ characters): ");
-    const confirmation = await askHidden("Confirm new password: ");
+    const password = generateTemporaryPassword
+      ? randomBytes(24).toString("base64url")
+      : await askHidden("New password (12+ characters): ");
+    const confirmation = generateTemporaryPassword
+      ? password
+      : await askHidden("Confirm new password: ");
     if (password.length < 12) {
       throw new Error("Password must be at least 12 characters long.");
     }
@@ -104,7 +124,7 @@ async function main(): Promise<void> {
         where: { id: user.id },
         data: {
           passwordHash: await argon2.hash(password),
-          mustChangePassword: false,
+          mustChangePassword: generateTemporaryPassword,
           authVersion: { increment: 1 },
         },
       }),
@@ -114,12 +134,22 @@ async function main(): Promise<void> {
           action: "ADMIN_PASSWORD_RECOVERY",
           entityType: "USER",
           entityId: user.id,
-          after: { method: "LOCAL_CLI" },
+          after: {
+            method: generateTemporaryPassword
+              ? "GENERATED_TEMPORARY"
+              : "LOCAL_CLI",
+          },
         },
       }),
     ]);
 
-    stdout.write(`Admin password updated for ${user.email}. Sign in again.\n`);
+    if (generateTemporaryPassword) {
+      stdout.write(
+        `Temporary password (shown once; change it after signing in): ${password}\n`,
+      );
+    } else {
+      stdout.write(`Admin password updated for ${user.email}. Sign in again.\n`);
+    }
   } finally {
     await prisma.$disconnect();
   }
