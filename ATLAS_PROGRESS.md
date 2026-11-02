@@ -4,6 +4,8 @@ Son güncelleme: 2026-11-02
 
 ## Bu oturumda devam edilenler
 
+- Giriş sorunu sırasında Docker Desktop kapalıydı; PostgreSQL ve API container'ları bu nedenle erişilemiyordu. Docker Desktop yeniden açıldı; ikisi de `healthy`. Frontend sandbox içinde çalıştığı için Windows tarayıcısına erişmiyordu; host üzerinde yeniden başlatıldı. `http://localhost:3000/` ve `http://localhost:3001/health` HTTP 200. Son parola sıfırlama audit kaydı mevcut; parola içeriği okunmadı.
+
 - Giriş ekranı GET ile form gönderimini engelleyecek şekilde güncellendi; eski URL'de kalan e-posta/parola query parametrelerini açılır açılmaz adres çubuğundan temizliyor.
 - SMTP'siz yerel kurtarma için yalnızca aktif ADMIN hesabına izin veren, yeni parolayı yıldızlı terminal girdisiyle alan `npm run admin:password:reset` komutu eklendi. Oturumları iptal ediyor ve CLI kurtarma denetim kaydı yazıyor.
 
