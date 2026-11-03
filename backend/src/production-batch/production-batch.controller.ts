@@ -26,9 +26,21 @@ export class ProductionBatchController {
     private readonly productionBatchService: ProductionBatchService,
   ) {}
 
+  @Get("dashboard")
+  async dashboard(@Query("from") from?: string) {
+    return this.productionBatchService.getDashboardSummary(from);
+  }
+
   @Get()
-  async findAll() {
-    return this.productionBatchService.findAll();
+  async findAll(
+    @Query("page") page?: string,
+    @Query("limit") limit?: string,
+    @Query("search") search?: string,
+    @Query("status") status?: string,
+    @Query("createdFrom") createdFrom?: string,
+    @Query("createdTo") createdTo?: string,
+  ) {
+    return this.productionBatchService.findAll({ page, limit, search, status, createdFrom, createdTo });
   }
 
   @Get("search")

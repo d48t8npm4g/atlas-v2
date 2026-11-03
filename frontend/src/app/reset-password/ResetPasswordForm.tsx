@@ -13,6 +13,8 @@ export default function ResetPasswordForm() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmation, setShowConfirmation] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -53,16 +55,26 @@ export default function ResetPasswordForm() {
       <section className="w-full max-w-md rounded-3xl border border-white/10 bg-white/[0.03] p-8 backdrop-blur-xl sm:p-10">
         <div className="mb-8 text-center">
           <h1 className="text-3xl font-bold">Choose a new password</h1>
-          <p className="mt-3 text-sm text-zinc-400">Use at least 12 characters. Reset links expire after 30 minutes.</p>
+          <p className="mt-3 text-sm text-zinc-400">Use 12–128 characters. Reset links expire after 30 minutes.</p>
         </div>
         <form className="space-y-5" onSubmit={handleSubmit}>
           <div>
             <label className="mb-2 block text-sm font-medium text-zinc-300" htmlFor="password">New password</label>
-            <input autoComplete="new-password" className="w-full rounded-2xl border border-white/10 bg-black/30 px-5 py-4 text-white outline-none transition focus:border-blue-500" id="password" maxLength={128} minLength={12} onChange={(event) => setPassword(event.target.value)} required type="password" value={password} />
+            <div className="relative">
+              <input autoComplete="new-password" className="w-full rounded-2xl border border-white/10 bg-black/30 px-5 py-4 pr-20 text-white outline-none transition focus:border-blue-500" id="password" maxLength={128} minLength={12} onChange={(event) => setPassword(event.target.value)} required type={showPassword ? "text" : "password"} value={password} />
+              <button aria-label={showPassword ? "Hide new password" : "Show new password"} className="absolute inset-y-0 right-4 text-xs text-blue-400 hover:text-blue-300" onClick={() => setShowPassword((visible) => !visible)} type="button">
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
           </div>
           <div>
             <label className="mb-2 block text-sm font-medium text-zinc-300" htmlFor="confirmation">Confirm password</label>
-            <input autoComplete="new-password" className="w-full rounded-2xl border border-white/10 bg-black/30 px-5 py-4 text-white outline-none transition focus:border-blue-500" id="confirmation" maxLength={128} minLength={12} onChange={(event) => setConfirmation(event.target.value)} required type="password" value={confirmation} />
+            <div className="relative">
+              <input autoComplete="new-password" className="w-full rounded-2xl border border-white/10 bg-black/30 px-5 py-4 pr-20 text-white outline-none transition focus:border-blue-500" id="confirmation" maxLength={128} minLength={12} onChange={(event) => setConfirmation(event.target.value)} required type={showConfirmation ? "text" : "password"} value={confirmation} />
+              <button aria-label={showConfirmation ? "Hide password confirmation" : "Show password confirmation"} className="absolute inset-y-0 right-4 text-xs text-blue-400 hover:text-blue-300" onClick={() => setShowConfirmation((visible) => !visible)} type="button">
+                {showConfirmation ? "Hide" : "Show"}
+              </button>
+            </div>
           </div>
           {message && <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200" role="status">{message}</p>}
           {error && <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300" role="alert">{error}</p>}

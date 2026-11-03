@@ -1,4 +1,4 @@
-import { RawMaterial } from "../types";
+import { RawMaterial, RawMaterialProductionUsage } from "../types";
 import { API_BASE_URL, apiFetch } from "@/lib/api";
 
 const API_URL = `${API_BASE_URL}/raw-materials`;
@@ -17,11 +17,21 @@ export interface RawMaterialsResponse {
   meta: RawMaterialsMeta;
 }
 
+export interface RawMaterialFilterOptions {
+  suppliers: string[];
+  warehouses: string[];
+  coaStatuses: string[];
+  analysisStatuses: string[];
+}
+
 export interface RawMaterialDashboardStats {
   totalMaterials: number;
   lowStock: number;
   pendingAnalysis: number;
   coaMissing: number;
+  expiredCoa: number;
+  expiringCoa: number;
+  missingExpiryCoa: number;
 }
 
 async function handleResponse<T>(
@@ -66,28 +76,17 @@ export async function getRawMaterials(
     ? `${API_URL}?search=${encodeURIComponent(trimmedSearch)}`
     : API_URL;
 
-  console.log("📡 Fetching raw materials:", url);
+  const response = await apiFetch(url, {
+    method: "GET",
+    cache: "no-store",
+  });
 
-  try {
-    const response = await apiFetch(url, {
-      method: "GET",
-      cache: "no-store",
-    });
+  const result = await handleResponse<RawMaterialsResponse>(
+    response,
+    "Get raw materials",
+  );
 
-    const result =
-      await handleResponse<RawMaterialsResponse>(
-        response,
-        "Get raw materials",
-      );
-
-    console.log("📦 Raw materials:", result.data);
-    console.log("📊 Pagination:", result.meta);
-
-    return result.data;
-  } catch (error) {
-    console.error("❌ getRawMaterials error:", error);
-    throw error;
-  }
+  return result.data;
 }
 
 export async function getRawMaterialsPaginated(
@@ -97,6 +96,9 @@ export async function getRawMaterialsPaginated(
     warehouse?: string;
     coaStatus?: string;
     analysisStatus?: string;
+    releaseStatus?: string;
+    coaExpiry?: "EXPIRED" | "EXPIRING_SOON" | "MISSING_EXPIRY";
+    lowStock?: boolean;
     page?: number;
     limit?: number;
   } = {},
@@ -123,37 +125,32 @@ export async function getRawMaterialsPaginated(
     query.set("analysisStatus", params.analysisStatus);
   }
 
+  if (params.releaseStatus) {
+    query.set("releaseStatus", params.releaseStatus);
+  }
+
+  if (params.coaExpiry) {
+    query.set("coaExpiry", params.coaExpiry);
+  }
+
+  if (params.lowStock) {
+    query.set("lowStock", "true");
+  }
+
   query.set("page", String(params.page ?? 1));
   query.set("limit", String(params.limit ?? 25));
 
   const url = `${API_URL}?${query.toString()}`;
 
-  console.log("📡 Fetching paginated raw materials:", url);
+  const response = await apiFetch(url, {
+    method: "GET",
+    cache: "no-store",
+  });
 
-  try {
-    const response = await apiFetch(url, {
-      method: "GET",
-      cache: "no-store",
-    });
-
-    const result =
-      await handleResponse<RawMaterialsResponse>(
-        response,
-        "Get paginated raw materials",
-      );
-
-    console.log("📦 Raw materials:", result.data);
-    console.log("📊 Pagination:", result.meta);
-
-    return result;
-  } catch (error) {
-    console.error(
-      "❌ getRawMaterialsPaginated error:",
-      error,
-    );
-
-    throw error;
-  }
+  return handleResponse<RawMaterialsResponse>(
+    response,
+    "Get paginated raw materials",
+  );
 }
 
 export async function getRawMaterialDashboardStats(): Promise<RawMaterialDashboardStats> {
@@ -168,6 +165,18 @@ export async function getRawMaterialDashboardStats(): Promise<RawMaterialDashboa
   );
 }
 
+export async function getRawMaterialFilterOptions(): Promise<RawMaterialFilterOptions> {
+  const response = await apiFetch(`${API_URL}/filter-options`, {
+    method: "GET",
+    cache: "no-store",
+  });
+
+  return handleResponse<RawMaterialFilterOptions>(
+    response,
+    "Get raw material filter options",
+  );
+}
+
 export async function getRawMaterial(
   id: string,
 ): Promise<RawMaterial> {
@@ -179,6 +188,20 @@ export async function getRawMaterial(
   return handleResponse<RawMaterial>(
     response,
     "Get raw material",
+  );
+}
+
+export async function getRawMaterialTraceability(
+  id: string,
+): Promise<RawMaterialProductionUsage[]> {
+  const response = await apiFetch(`${API_URL}/${id}/traceability`, {
+    method: "GET",
+    cache: "no-store",
+  });
+
+  return handleResponse<RawMaterialProductionUsage[]>(
+    response,
+    "Get raw material production traceability",
   );
 }
 

@@ -28,6 +28,21 @@ export interface RecentStockMovement extends StockMovement {
   };
 }
 
+export interface StockMovementsMeta {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+}
+
+export interface StockMovementsResponse {
+  data: StockMovement[];
+  countsByType: Record<StockMovementType, number>;
+  meta: StockMovementsMeta;
+}
+
 export async function getRecentStockMovements(
   limit = 10,
 ): Promise<RecentStockMovement[]> {
@@ -53,9 +68,20 @@ export async function getRecentStockMovements(
 
 export async function getStockMovements(
   rawMaterialId: string,
-): Promise<StockMovement[]> {
+  page = 1,
+  limit = 25,
+  search = "",
+  type: "ALL" | StockMovementType = "ALL",
+  fromDate = "",
+  toDate = "",
+): Promise<StockMovementsResponse> {
+  const query = new URLSearchParams({ page: String(page), limit: String(limit) });
+  if (search.trim()) query.set("search", search.trim());
+  if (type !== "ALL") query.set("type", type);
+  if (fromDate) query.set("fromDate", fromDate);
+  if (toDate) query.set("toDate", toDate);
   const response = await apiFetch(
-    `${API_BASE_URL}/raw-materials/${rawMaterialId}/stock-movements`,
+    `${API_BASE_URL}/raw-materials/${rawMaterialId}/stock-movements?${query.toString()}`,
     {
       method: "GET",
       cache: "no-store",
@@ -72,7 +98,7 @@ export async function getStockMovements(
 
   const result = await response.json();
 
-  if (!Array.isArray(result)) {
+  if (!result || !Array.isArray(result.data) || !result.meta || !result.countsByType) {
     throw new Error("Invalid stock movements response format.");
   }
 

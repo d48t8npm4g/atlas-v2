@@ -52,7 +52,10 @@ export default function LoginForm() {
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 5000);
+    const timeout = window.setTimeout(() => {
+      controller.abort();
+      if (active) setBackendStatus("unavailable");
+    }, 5000);
 
     apiFetch(`${API_BASE_URL}/health`, {
       cache: "no-store",
@@ -63,7 +66,7 @@ export default function LoginForm() {
           database?: string;
         };
 
-        if (active) {
+        if (active && !controller.signal.aborted) {
           setBackendStatus(
             response.ok && health.database === "connected"
               ? "connected"

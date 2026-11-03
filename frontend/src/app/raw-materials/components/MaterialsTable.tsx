@@ -100,6 +100,7 @@ export default function MaterialsTable({
 }: MaterialsTableProps) {
   const [deletingId, setDeletingId] =
     useState<string | null>(null);
+  const [archiveError, setArchiveError] = useState("");
 
   async function handleDelete(material: RawMaterial) {
     const confirmed = window.confirm(
@@ -111,19 +112,17 @@ export default function MaterialsTable({
     }
 
     try {
+      setArchiveError("");
       setDeletingId(material.id);
 
       await archiveRawMaterial(material.id);
 
       onArchived?.(material.id);
     } catch (err) {
-      console.error(
-        "Failed to archive raw material:",
-        err,
-      );
-
-      window.alert(
-        "The raw material could not be archived. Please try again.",
+      setArchiveError(
+        err instanceof Error
+          ? err.message
+          : "The raw material could not be archived. Please try again.",
       );
     } finally {
       setDeletingId(null);
@@ -188,7 +187,7 @@ export default function MaterialsTable({
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-2 text-sm">
             <span className="text-zinc-500">Total</span>{" "}
             <span className="font-semibold text-amber-400">
@@ -205,8 +204,17 @@ export default function MaterialsTable({
         </div>
       </div>
 
+      {archiveError && (
+        <p
+          role="alert"
+          className="border-b border-red-500/20 bg-red-500/5 px-6 py-3 text-sm text-red-300"
+        >
+          {archiveError}
+        </p>
+      )}
+
       {/* Table */}
-      <div className="overflow-x-auto">
+      <div className="hidden overflow-x-auto md:block">
         <table className="w-full min-w-[1250px] text-sm">
           <thead className="border-b border-zinc-800 bg-zinc-950/60">
             <tr>
@@ -413,6 +421,89 @@ export default function MaterialsTable({
             )}
           </tbody>
         </table>
+      </div>
+
+      <div className="space-y-3 p-4 md:hidden">
+        {materials.length === 0 ? (
+          <div className="rounded-xl border border-zinc-800 bg-zinc-950/50 px-4 py-10 text-center">
+            <h3 className="text-sm font-semibold text-zinc-300">No raw materials found</h3>
+            <p className="mt-2 text-sm text-zinc-500">
+              Try changing your search or filters.
+            </p>
+          </div>
+        ) : (
+          materials.map((material) => (
+            <article
+              key={material.id}
+              className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <Link
+                    href={`/raw-materials/${material.id}`}
+                    className="font-mono text-xs text-amber-300 hover:text-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                  >
+                    {material.lotNo}
+                  </Link>
+                  <p className="mt-1 truncate font-semibold text-white">{material.name}</p>
+                </div>
+                <span className={`shrink-0 text-right text-sm font-semibold ${stockColor(material.remaining)}`}>
+                  {material.remaining} {material.unit}
+                  <span className="mt-0.5 block text-[10px] font-medium uppercase tracking-wider">
+                    {stockLabel(material.remaining)}
+                  </span>
+                </span>
+              </div>
+
+              <dl className="mt-4 grid grid-cols-2 gap-x-3 gap-y-3 border-t border-zinc-800 pt-3 text-xs">
+                <div className="min-w-0">
+                  <dt className="text-zinc-500">Supplier</dt>
+                  <dd className="mt-1 truncate text-zinc-300">{material.supplier}</dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-zinc-500">Warehouse</dt>
+                  <dd className="mt-1 truncate text-zinc-300">{material.warehouse}</dd>
+                </div>
+              </dl>
+
+              <div className="mt-3 flex flex-wrap gap-2">
+                <StatusBadge text={formatStatus(material.coaStatus)} variant={coaVariant(material.coaStatus)} />
+                <StatusBadge text={formatStatus(material.analysisStatus)} variant={analysisVariant(material.analysisStatus)} />
+                <StatusBadge text={formatStatus(material.releaseStatus)} variant={releaseVariant(material.releaseStatus)} />
+              </div>
+
+              <div className="mt-4 flex flex-wrap gap-2 border-t border-zinc-800 pt-3">
+                <Link
+                  href={`/raw-materials/${material.id}`}
+                  aria-label={`View ${material.lotNo}`}
+                  className="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-center text-xs font-medium text-zinc-200 transition hover:border-sky-500 hover:text-sky-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                >
+                  View
+                </Link>
+                {canWrite && (
+                  <Link
+                    href={`/raw-materials/${material.id}/edit`}
+                    aria-label={`Edit ${material.lotNo}`}
+                    className="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-center text-xs font-medium text-zinc-200 transition hover:border-amber-500 hover:text-amber-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                  >
+                    Edit
+                  </Link>
+                )}
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete(material)}
+                    disabled={deletingId === material.id}
+                    aria-label={`Archive ${material.lotNo}`}
+                    className="flex-1 rounded-lg border border-red-900/50 bg-zinc-900 px-3 py-2 text-xs font-medium text-red-300 transition hover:border-red-500 hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                  >
+                    {deletingId === material.id ? "Archiving…" : "Archive"}
+                  </button>
+                )}
+              </div>
+            </article>
+          ))
+        )}
       </div>
 
       {/* Footer */}

@@ -31,9 +31,19 @@ export class RawMaterialController {
     return this.rawMaterialService.getDashboardStats();
   }
 
+  @Get("filter-options")
+  async filterOptions() {
+    return this.rawMaterialService.getFilterOptions();
+  }
+
   @Get()
   async findAll(@Query() query: SearchRawMaterialDto) {
     return this.rawMaterialService.findAll(query);
+  }
+
+  @Get(":id/traceability")
+  async getTraceability(@Param("id") id: string) {
+    return this.rawMaterialService.getTraceability(id);
   }
 
   @Get(":id")

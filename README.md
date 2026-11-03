@@ -7,6 +7,16 @@ Atlas is a factory operations app with a Next.js frontend and a NestJS API backe
 - Node.js 20.19.0 or newer (Node.js 22 recommended)
 - Docker Desktop
 
+## Daily startup
+
+After the first-time setup, open PowerShell in the repository folder and run:
+
+```powershell
+.\start-atlas.ps1
+```
+
+The script starts the API and PostgreSQL with Docker Compose, waits for the database-aware API health check, and starts the frontend if it is not already available on port `3000`. Frontend logs are written under `%TEMP%`. To rebuild the backend image after backend code changes, run `.\start-atlas.ps1 -BuildBackend`.
+
 ## First-time setup
 
 1. Copy `backend/.env.example` to `backend/.env`.

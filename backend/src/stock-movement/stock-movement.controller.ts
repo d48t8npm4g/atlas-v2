@@ -4,6 +4,7 @@ import {
   Get,
   Param,
   Post,
+  Query,
   UseGuards,
 } from "@nestjs/common";
 import { UserRole } from "../generated/prisma/client.js";
@@ -23,9 +24,21 @@ export class StockMovementController {
   @Get()
   findByRawMaterial(
     @Param("rawMaterialId") rawMaterialId: string,
+    @Query("page") page?: string,
+    @Query("limit") limit?: string,
+    @Query("search") search?: string,
+    @Query("type") type?: string,
+    @Query("fromDate") fromDate?: string,
+    @Query("toDate") toDate?: string,
   ) {
     return this.stockMovementService.findByRawMaterial(
       rawMaterialId,
+      Number(page) || 1,
+      Number(limit) || 25,
+      search,
+      type,
+      fromDate,
+      toDate,
     );
   }
 

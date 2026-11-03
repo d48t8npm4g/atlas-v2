@@ -22,6 +22,7 @@ import {
   import { CoaService } from "./coa.service.js";
   import { CreateCoaDto } from "./dto/create-coa.dto.js";
   import { UpdateCoaStatusDto } from "./dto/update-coa-status.dto.js";
+  import { UpdateCoaMetadataDto } from "./dto/update-coa-metadata.dto.js";
 
   @Controller("raw-materials/:rawMaterialId/coa")
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -65,6 +66,16 @@ import {
         rawMaterialId,
         dto,
       );
+    }
+
+    @Put(":coaId")
+    @Roles(UserRole.ADMIN, UserRole.OPERATOR)
+    async updateMetadata(
+      @Param("rawMaterialId") rawMaterialId: string,
+      @Param("coaId") coaId: string,
+      @Body() dto: UpdateCoaMetadataDto,
+    ) {
+      return this.coaService.updateMetadata(rawMaterialId, coaId, dto);
     }
 
     @Post(":coaId/file")

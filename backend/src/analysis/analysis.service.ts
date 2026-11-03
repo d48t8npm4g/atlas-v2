@@ -6,11 +6,11 @@ import {
 import {
   AnalysisStatus,
   CoaStatus,
-  MaterialReleaseStatus,
   Prisma,
 } from "../generated/prisma/client.js";
 
 import { PrismaService } from "../prisma/prisma.service.js";
+import { resolveReleaseStatus } from "../coa/release-status.js";
 import {
   CreateAnalysisDto,
   UpdateAnalysisDto,
@@ -182,7 +182,7 @@ export class AnalysisService {
     tx: Prisma.TransactionClient,
     rawMaterialId: string,
   ): Promise<void> {
-    const [latestAnalysis, rawMaterial] = await Promise.all([
+    const [latestAnalysis, rawMaterial, latestCoa] = await Promise.all([
       tx.labAnalysis.findFirst({
         where: {
           rawMaterialId,
@@ -203,6 +203,11 @@ export class AnalysisService {
           coaStatus: true,
         },
       }),
+      tx.coaDocument.findFirst({
+        where: { rawMaterialId },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: { expiryDate: true },
+      }),
     ]);
 
     if (!rawMaterial) {
@@ -211,18 +216,11 @@ export class AnalysisService {
 
     const analysisStatus =
       latestAnalysis?.status ?? AnalysisStatus.WAITING;
-    let releaseStatus: MaterialReleaseStatus;
-
-    if (rawMaterial.coaStatus === CoaStatus.REJECTED) {
-      releaseStatus = MaterialReleaseStatus.REJECTED;
-    } else if (
-      rawMaterial.coaStatus === CoaStatus.APPROVED &&
-      analysisStatus === AnalysisStatus.COMPLETED
-    ) {
-      releaseStatus = MaterialReleaseStatus.AVAILABLE;
-    } else {
-      releaseStatus = MaterialReleaseStatus.QUARANTINE;
-    }
+    const releaseStatus = resolveReleaseStatus(
+      rawMaterial.coaStatus,
+      analysisStatus,
+      latestCoa?.expiryDate ?? null,
+    );
 
     await tx.rawMaterial.update({
       where: {

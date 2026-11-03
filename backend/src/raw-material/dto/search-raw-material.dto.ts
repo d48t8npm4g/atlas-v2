@@ -1,7 +1,12 @@
-import { AnalysisStatus, CoaStatus } from "../../generated/prisma/client.js";
+import {
+  AnalysisStatus,
+  CoaStatus,
+  MaterialReleaseStatus,
+} from "../../generated/prisma/client.js";
 import { Type } from "class-transformer";
 import {
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -29,6 +34,18 @@ export class SearchRawMaterialDto {
   @IsOptional()
   @IsEnum(AnalysisStatus)
   analysisStatus?: AnalysisStatus;
+
+  @IsOptional()
+  @IsEnum(MaterialReleaseStatus)
+  releaseStatus?: MaterialReleaseStatus;
+
+  @IsOptional()
+  @IsIn(["EXPIRED", "EXPIRING_SOON", "MISSING_EXPIRY"])
+  coaExpiry?: string;
+
+  @IsOptional()
+  @IsIn(["true", "false"])
+  lowStock?: string;
 
   @Type(() => Number)
   @IsOptional()

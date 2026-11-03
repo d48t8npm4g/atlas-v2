@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { API_BASE_URL, apiFetch } from "@/lib/api";
 
 type UserRole = "ADMIN" | "OPERATOR" | "VIEWER";
@@ -45,6 +45,7 @@ export default function UserManagementPage() {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
+  const [showInitialPassword, setShowInitialPassword] = useState(false);
   const [role, setRole] = useState<UserRole>("OPERATOR");
   const [isLoading, setIsLoading] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
@@ -54,12 +55,32 @@ export default function UserManagementPage() {
   const [resetUserId, setResetUserId] = useState("");
   const [resetPassword, setResetPassword] = useState("");
   const [confirmResetPassword, setConfirmResetPassword] = useState("");
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [showResetConfirmation, setShowResetConfirmation] = useState(false);
   const [isResettingPassword, setIsResettingPassword] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const [userSearch, setUserSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState<"ALL" | UserRole>("ALL");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
+
+  const filteredUsers = useMemo(() => {
+    const query = userSearch.trim().toLowerCase();
+    return users.filter((user) => {
+      const matchesQuery = !query || [user.name ?? "", user.email]
+        .some((value) => value.toLowerCase().includes(query));
+      const matchesRole = roleFilter === "ALL" || user.role === roleFilter;
+      const matchesStatus = statusFilter === "ALL" ||
+        user.isActive === (statusFilter === "ACTIVE");
+      return matchesQuery && matchesRole && matchesStatus;
+    });
+  }, [users, userSearch, roleFilter, statusFilter]);
+  const activeAdminCount = useMemo(
+    () => users.filter((user) => user.role === "ADMIN" && user.isActive).length,
+    [users],
+  );
 
   const loadUsers = useCallback(async () => {
-    setIsLoading(true);
-    setError("");
-
     try {
       const [sessionResponse, usersResponse] = await Promise.all([
         apiFetch(`${API_BASE_URL}/auth/me`, { cache: "no-store" }),
@@ -91,7 +112,44 @@ export default function UserManagementPage() {
     }
   }, []);
 
+  function exportFilteredUsers() {
+    setIsExporting(true);
+    setExportError("");
+    try {
+      const csvCell = (value: unknown) => {
+        let text = value == null ? "" : String(value);
+        if (typeof value !== "number" && /^\s*[=+@\-]/.test(text)) text = `'${text}`;
+        return `"${text.replace(/"/g, '""')}"`;
+      };
+      const rows: unknown[][] = [
+        ["Name", "Email", "Role", "Status", "Must change password", "Created at", "Last sign in"],
+        ...filteredUsers.map((user) => [
+          user.name ?? "",
+          user.email,
+          user.role,
+          user.isActive ? "Active" : "Inactive",
+          user.mustChangePassword ? "Yes" : "No",
+          new Date(user.createdAt).toISOString(),
+          user.lastLoginAt ? new Date(user.lastLoginAt).toISOString() : "",
+        ]),
+      ];
+      const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
+      const objectUrl = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `atlas-users-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (failure) {
+      setExportError(failure instanceof Error ? failure.message : "User export failed.");
+    } finally {
+      setIsExporting(false);
+    }
+  }
+
   useEffect(() => {
+    // Results update this page only after the asynchronous API requests resolve.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadUsers();
   }, [loadUsers]);
 
@@ -141,6 +199,11 @@ export default function UserManagementPage() {
     user: ManagedUser,
     changes: { role?: UserRole; isActive?: boolean },
   ) {
+    const confirmation = changes.role !== undefined
+      ? `Change ${user.email}'s role to ${changes.role}?`
+      : `Are you sure you want to ${changes.isActive ? "reactivate" : "deactivate"} ${user.email}?${changes.isActive ? "" : " They will be signed out of all sessions."}`;
+    if (!window.confirm(confirmation)) return;
+
     setError("");
     setSuccess("");
     setPendingUserId(user.id);
@@ -183,6 +246,13 @@ export default function UserManagementPage() {
 
     if (resetPassword !== confirmResetPassword) {
       setError("The temporary passwords do not match.");
+      return;
+    }
+
+    const resetTarget = users.find((user) => user.id === resetUserId);
+    if (!resetTarget || !window.confirm(
+      `Reset the password for ${resetTarget.email}? They will be signed out everywhere and must change the temporary password at their next sign-in.`,
+    )) {
       return;
     }
 
@@ -237,7 +307,7 @@ export default function UserManagementPage() {
       <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-6">
         <h2 className="text-lg font-semibold text-white">Create a user</h2>
         <p className="mt-1 text-sm text-zinc-500">
-          Passwords must be at least 12 characters. They are stored as secure
+          Passwords must be 12–128 characters. They are stored as secure
           hashes.
         </p>
 
@@ -268,15 +338,26 @@ export default function UserManagementPage() {
           </label>
           <label className="space-y-2 text-sm text-zinc-300">
             <span>Initial password</span>
-            <input
-              autoComplete="new-password"
-              className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 text-white outline-none focus:border-blue-500"
-              minLength={12}
-              onChange={(event) => setPassword(event.target.value)}
-              required
-              type="password"
-              value={password}
-            />
+            <div className="relative">
+              <input
+                autoComplete="new-password"
+                className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 pr-20 text-white outline-none focus:border-blue-500"
+                minLength={12}
+                maxLength={128}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+                type={showInitialPassword ? "text" : "password"}
+                value={password}
+              />
+              <button
+                aria-label={showInitialPassword ? "Hide initial password" : "Show initial password"}
+                className="absolute inset-y-0 right-3 text-xs text-blue-400 hover:text-blue-300"
+                onClick={() => setShowInitialPassword((visible) => !visible)}
+                type="button"
+              >
+                {showInitialPassword ? "Hide" : "Show"}
+              </button>
+            </div>
           </label>
           <label className="space-y-2 text-sm text-zinc-300">
             <span>Role</span>
@@ -307,8 +388,9 @@ export default function UserManagementPage() {
           Reset a user password
         </h2>
         <p className="mt-1 text-sm text-zinc-500">
-          This signs the user out everywhere and requires a new password at
-          their next sign-in. Share the temporary password privately.
+          Temporary passwords must be 12–128 characters. This signs the user
+          out everywhere and requires a new password at their next sign-in.
+          Share the temporary password privately.
         </p>
         <form
           className="mt-6 grid gap-4 md:grid-cols-2"
@@ -335,29 +417,49 @@ export default function UserManagementPage() {
           <span />
           <label className="space-y-2 text-sm text-zinc-300">
             <span>Temporary password</span>
-            <input
-              autoComplete="new-password"
-              className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 text-white outline-none focus:border-blue-500"
-              minLength={12}
-              maxLength={128}
-              onChange={(event) => setResetPassword(event.target.value)}
-              required
-              type="password"
-              value={resetPassword}
-            />
+            <div className="relative">
+              <input
+                autoComplete="new-password"
+                className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 pr-20 text-white outline-none focus:border-blue-500"
+                minLength={12}
+                maxLength={128}
+                onChange={(event) => setResetPassword(event.target.value)}
+                required
+                type={showResetPassword ? "text" : "password"}
+                value={resetPassword}
+              />
+              <button
+                aria-label={showResetPassword ? "Hide temporary password" : "Show temporary password"}
+                className="absolute inset-y-0 right-3 text-xs text-blue-400 hover:text-blue-300"
+                onClick={() => setShowResetPassword((visible) => !visible)}
+                type="button"
+              >
+                {showResetPassword ? "Hide" : "Show"}
+              </button>
+            </div>
           </label>
           <label className="space-y-2 text-sm text-zinc-300">
             <span>Confirm temporary password</span>
-            <input
-              autoComplete="new-password"
-              className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 text-white outline-none focus:border-blue-500"
-              minLength={12}
-              maxLength={128}
-              onChange={(event) => setConfirmResetPassword(event.target.value)}
-              required
-              type="password"
-              value={confirmResetPassword}
-            />
+            <div className="relative">
+              <input
+                autoComplete="new-password"
+                className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 pr-20 text-white outline-none focus:border-blue-500"
+                minLength={12}
+                maxLength={128}
+                onChange={(event) => setConfirmResetPassword(event.target.value)}
+                required
+                type={showResetConfirmation ? "text" : "password"}
+                value={confirmResetPassword}
+              />
+              <button
+                aria-label={showResetConfirmation ? "Hide password confirmation" : "Show password confirmation"}
+                className="absolute inset-y-0 right-3 text-xs text-blue-400 hover:text-blue-300"
+                onClick={() => setShowResetConfirmation((visible) => !visible)}
+                type="button"
+              >
+                {showResetConfirmation ? "Hide" : "Show"}
+              </button>
+            </div>
           </label>
           <div className="md:col-span-2">
             <button
@@ -391,20 +493,67 @@ export default function UserManagementPage() {
       )}
 
       <section className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950">
-        <div className="flex items-center justify-between border-b border-zinc-800 px-6 py-5">
+        <div className="flex flex-col gap-4 border-b border-zinc-800 px-4 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div>
             <h2 className="text-lg font-semibold text-white">Users</h2>
             <p className="mt-1 text-sm text-zinc-500">
-              {users.length} {users.length === 1 ? "account" : "accounts"}
+              Showing {filteredUsers.length} of {users.length} accounts
+            </p>
+            <p className="mt-1 text-xs text-zinc-500">
+              {activeAdminCount} active administrator{activeAdminCount === 1 ? "" : "s"}
             </p>
           </div>
-          <button
-            className="rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-300 transition hover:border-zinc-500 hover:text-white"
-            onClick={() => void loadUsers()}
-            type="button"
+          <div className="flex flex-wrap gap-2">
+            <button
+              className="rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-300 transition hover:border-zinc-500 hover:text-white"
+              onClick={() => { setIsLoading(true); setError(""); void loadUsers(); }}
+              type="button"
+            >
+              Refresh
+            </button>
+            <button
+              className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
+              disabled={isLoading || isExporting || filteredUsers.length === 0}
+              onClick={exportFilteredUsers}
+              type="button"
+            >
+              {isExporting ? "Exporting…" : `Export ${filteredUsers.length} users`}
+            </button>
+          </div>
+        </div>
+
+        {exportError && <p role="alert" className="border-b border-zinc-800 px-4 py-2 text-sm text-red-400">{exportError}</p>}
+
+        <div className="grid gap-3 border-b border-zinc-800 p-4 sm:grid-cols-3">
+          <input
+            type="search"
+            value={userSearch}
+            onChange={(event) => setUserSearch(event.target.value)}
+            placeholder="Search name or email"
+            aria-label="Search users by name or email"
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-sm text-white outline-none placeholder:text-zinc-500 focus:border-blue-500"
+          />
+          <select
+            value={roleFilter}
+            onChange={(event) => setRoleFilter(event.target.value as "ALL" | UserRole)}
+            aria-label="Filter users by role"
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500"
           >
-            Refresh
-          </button>
+            <option value="ALL">All roles</option>
+            <option value="ADMIN">Admin</option>
+            <option value="OPERATOR">Operator</option>
+            <option value="VIEWER">Viewer</option>
+          </select>
+          <select
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value as "ALL" | "ACTIVE" | "INACTIVE")}
+            aria-label="Filter users by status"
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500"
+          >
+            <option value="ALL">All statuses</option>
+            <option value="ACTIVE">Active</option>
+            <option value="INACTIVE">Inactive</option>
+          </select>
         </div>
 
         {isLoading ? (
@@ -414,8 +563,10 @@ export default function UserManagementPage() {
             No additional users yet. The initial admin account is created from
             the backend setup command.
           </p>
+        ) : filteredUsers.length === 0 ? (
+          <p className="px-6 py-10 text-sm text-zinc-400">No users match these filters.</p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full min-w-[760px] text-left text-sm">
               <thead className="bg-zinc-900/70 text-xs uppercase tracking-wide text-zinc-500">
                 <tr>
@@ -427,9 +578,11 @@ export default function UserManagementPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800">
-                {users.map((user) => {
+                {filteredUsers.map((user) => {
                   const isSelf = user.id === currentUserId;
                   const isPending = pendingUserId === user.id;
+                  const isLastActiveAdmin =
+                    user.role === "ADMIN" && user.isActive && activeAdminCount === 1;
 
                   return (
                     <tr key={user.id} className="text-zinc-300">
@@ -452,7 +605,8 @@ export default function UserManagementPage() {
                         <select
                           aria-label={`Role for ${user.email}`}
                           className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-200 disabled:opacity-50"
-                          disabled={isPending || isSelf}
+                          disabled={isPending || isSelf || isLastActiveAdmin}
+                          title={isLastActiveAdmin ? "At least one active administrator must remain." : undefined}
                           onChange={(event) =>
                             void updateUser(user, {
                               role: event.target.value as UserRole,
@@ -475,6 +629,11 @@ export default function UserManagementPage() {
                         >
                           {user.isActive ? "Active" : "Inactive"}
                         </span>
+                        {isLastActiveAdmin && (
+                          <p className="mt-2 max-w-44 text-xs text-amber-300">
+                            Keep one active administrator in Atlas.
+                          </p>
+                        )}
                       </td>
                       <td className="px-6 py-4 text-zinc-400">
                         {formatDate(user.lastLoginAt)}
@@ -482,7 +641,8 @@ export default function UserManagementPage() {
                       <td className="px-6 py-4 text-right">
                         <button
                           className="rounded-lg border border-zinc-700 px-3 py-2 text-xs text-zinc-300 transition hover:border-zinc-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-                          disabled={isPending || isSelf}
+                          disabled={isPending || isSelf || isLastActiveAdmin}
+                          title={isLastActiveAdmin ? "At least one active administrator must remain." : undefined}
                           onClick={() =>
                             void updateUser(user, {
                               isActive: !user.isActive,
@@ -498,6 +658,86 @@ export default function UserManagementPage() {
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {!isLoading && filteredUsers.length > 0 && (
+          <div className="space-y-3 p-4 md:hidden">
+            {filteredUsers.map((user) => {
+              const isSelf = user.id === currentUserId;
+              const isPending = pendingUserId === user.id;
+              const isLastActiveAdmin =
+                user.role === "ADMIN" && user.isActive && activeAdminCount === 1;
+
+              return (
+                <article
+                  key={user.id}
+                  className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-white">
+                        {user.name || user.email}
+                        {isSelf && <span className="ml-2 text-xs text-blue-400">You</span>}
+                      </p>
+                      {user.name && (
+                        <p className="mt-1 break-all text-xs text-zinc-500">{user.email}</p>
+                      )}
+                    </div>
+                    <span className={user.isActive
+                      ? "shrink-0 rounded-full bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-300"
+                      : "shrink-0 rounded-full bg-zinc-800 px-2.5 py-1 text-xs text-zinc-400"}
+                    >
+                      {user.isActive ? "Active" : "Inactive"}
+                    </span>
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-2 gap-3">
+                    <label className="space-y-1.5 text-xs text-zinc-500">
+                      <span>Role</span>
+                      <select
+                        aria-label={`Role for ${user.email}`}
+                        className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-sm text-zinc-200 disabled:opacity-50"
+                        disabled={isPending || isSelf || isLastActiveAdmin}
+                        title={isLastActiveAdmin ? "At least one active administrator must remain." : undefined}
+                        onChange={(event) =>
+                          void updateUser(user, { role: event.target.value as UserRole })
+                        }
+                        value={user.role}
+                      >
+                        <option value="ADMIN">Admin</option>
+                        <option value="OPERATOR">Operator</option>
+                        <option value="VIEWER">Viewer</option>
+                      </select>
+                    </label>
+                    <div className="space-y-1.5 text-xs text-zinc-500">
+                      <span className="block">Last sign in</span>
+                      <p className="pt-2 text-sm text-zinc-300">{formatDate(user.lastLoginAt)}</p>
+                    </div>
+                  </div>
+
+                  {isLastActiveAdmin && (
+                    <p className="mt-3 text-xs text-amber-300">
+                      Keep one active administrator in Atlas.
+                    </p>
+                  )}
+
+                  <button
+                    className="mt-4 w-full rounded-lg border border-zinc-700 px-3 py-2.5 text-sm text-zinc-300 transition hover:border-zinc-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                    disabled={isPending || isSelf || isLastActiveAdmin}
+                    title={isLastActiveAdmin ? "At least one active administrator must remain." : undefined}
+                    onClick={() => void updateUser(user, { isActive: !user.isActive })}
+                    type="button"
+                  >
+                    {isPending
+                      ? "Updating…"
+                      : user.isActive
+                        ? "Deactivate account"
+                        : "Reactivate account"}
+                  </button>
+                </article>
+              );
+            })}
           </div>
         )}
       </section>

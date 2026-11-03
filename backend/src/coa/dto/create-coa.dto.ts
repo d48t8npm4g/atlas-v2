@@ -4,6 +4,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUrl,
 } from "class-validator";
 
 const emptyDateToUndefined = ({ value }: { value: unknown }) =>
@@ -19,7 +20,12 @@ export class CreateCoaDto {
   documentNo?: string | null;
 
   @IsOptional()
-  @IsString()
+  @IsUrl({
+    protocols: ["http", "https"],
+    require_protocol: true,
+    require_tld: false,
+    disallow_auth: true,
+  })
   fileUrl?: string | null;
 
   @Transform(emptyDateToUndefined)

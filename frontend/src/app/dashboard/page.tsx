@@ -13,6 +13,9 @@ type DashboardStats = {
   lowStock: number;
   pendingAnalysis: number;
   coaMissing: number;
+  expiredCoa: number;
+  expiringCoa: number;
+  missingExpiryCoa: number;
 };
 
 type ProductionBatchStatus =
@@ -32,6 +35,18 @@ interface ProductionBatch {
   startedAt: string | null;
   completedAt: string | null;
   createdAt: string;
+}
+
+interface ProductionDashboardResponse {
+  summary: {
+    total: number;
+    planned: number;
+    inProgress: number;
+    completed: number;
+    cancelled: number;
+  };
+  recent: ProductionBatch[];
+  completedInRange: ProductionBatch[];
 }
 
 function StatusDot({
@@ -125,11 +140,17 @@ function uniqueUnits(batches: ProductionBatch[]) {
   );
 }
 
-function lastSevenDays() {
+function csvCell(value: unknown) {
+  let text = value == null ? "" : String(value);
+  if (typeof value !== "number" && /^\s*[=+@\-]/.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function recentDays(count: number) {
   const today = startOfDay(new Date());
   const days: Date[] = [];
 
-  for (let offset = 6; offset >= 0; offset -= 1) {
+  for (let offset = count - 1; offset >= 0; offset -= 1) {
     const day = new Date(today);
     day.setDate(today.getDate() - offset);
     days.push(day);
@@ -143,9 +164,15 @@ export default function DashboardPage() {
   const [statsError, setStatsError] = useState<string | null>(null);
   const [statsLoading, setStatsLoading] = useState(true);
 
-  const [batches, setBatches] = useState<ProductionBatch[]>([]);
+  const [productionSummary, setProductionSummary] =
+    useState<ProductionDashboardResponse["summary"] | null>(null);
+  const [recentBatches, setRecentBatches] = useState<ProductionBatch[]>([]);
+  const [completedBatches, setCompletedBatches] = useState<ProductionBatch[]>([]);
+  const [periodDays, setPeriodDays] = useState<7 | 30 | 90>(7);
   const [productionError, setProductionError] = useState<string | null>(null);
   const [productionLoading, setProductionLoading] = useState(true);
+  const [productionExporting, setProductionExporting] = useState(false);
+  const [productionExportError, setProductionExportError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -193,25 +220,31 @@ export default function DashboardPage() {
         setProductionLoading(true);
         setProductionError(null);
 
-        const response = await apiFetch(PRODUCTION_API_URL, {
+        const from = recentDays(periodDays)[0].toISOString();
+        const response = await apiFetch(
+          `${PRODUCTION_API_URL}/dashboard?from=${encodeURIComponent(from)}`,
+          {
           cache: "no-store",
-        });
+          },
+        );
 
         if (!response.ok) {
           throw new Error("Production batches could not be loaded.");
         }
 
-        const data = await response.json();
+        const data = (await response.json()) as ProductionDashboardResponse;
 
         if (!active) {
           return;
         }
 
-        if (!Array.isArray(data)) {
-          throw new Error("Invalid production batches response format.");
+        if (!Array.isArray(data.recent) || !Array.isArray(data.completedInRange)) {
+          throw new Error("Invalid production dashboard response format.");
         }
 
-        setBatches(data);
+        setProductionSummary(data.summary);
+        setRecentBatches(data.recent);
+        setCompletedBatches(data.completedInRange);
       } catch (error) {
         console.error("Dashboard production loading error:", error);
 
@@ -219,7 +252,9 @@ export default function DashboardPage() {
           return;
         }
 
-        setBatches([]);
+        setProductionSummary(null);
+        setRecentBatches([]);
+        setCompletedBatches([]);
         setProductionError(
           error instanceof Error
             ? error.message
@@ -237,24 +272,54 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [periodDays]);
 
   const totalMaterials = dashboardStats?.totalMaterials ?? 0;
   const lowStock = dashboardStats?.lowStock ?? 0;
   const pendingAnalysis = dashboardStats?.pendingAnalysis ?? 0;
   const coaMissing = dashboardStats?.coaMissing ?? 0;
+  const expiredCoa = dashboardStats?.expiredCoa ?? 0;
+  const expiringCoa = dashboardStats?.expiringCoa ?? 0;
+  const missingExpiryCoa = dashboardStats?.missingExpiryCoa ?? 0;
 
-  const activeBatchCount = useMemo(
-    () => batches.filter((batch) => batch.status === "IN_PROGRESS").length,
-    [batches],
-  );
+  const activeBatchCount = productionSummary?.inProgress ?? 0;
 
-  const recentBatches = useMemo(() => batches.slice(0, 5), [batches]);
+  function exportProductionPeriod() {
+    setProductionExporting(true);
+    setProductionExportError(null);
+    try {
+      const rows: unknown[][] = [
+        ["Batch number", "Product", "Status", "Planned quantity", "Actual quantity", "Unit", "Started at", "Completed at", "Created at"],
+        ...completedBatches.map((batch) => [
+          batch.batchNo,
+          batch.productName,
+          formatStatus(batch.status),
+          batch.plannedQuantity,
+          batch.actualQuantity,
+          batch.unit,
+          batch.startedAt,
+          batch.completedAt,
+          batch.createdAt,
+        ]),
+      ];
+      const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
+      const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `atlas-production-dashboard-last-${periodDays}-days-${new Date().toISOString().slice(0, 10)}.csv`;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (failure) {
+      setProductionExportError(failure instanceof Error ? failure.message : "Production report export failed.");
+    } finally {
+      setProductionExporting(false);
+    }
+  }
 
   const todayOutput = useMemo(() => {
     const today = startOfDay(new Date());
 
-    const completedToday = batches.filter((batch) => {
+    const completedToday = completedBatches.filter((batch) => {
       if (batch.status !== "COMPLETED") {
         return false;
       }
@@ -281,15 +346,15 @@ export default function DashboardPage() {
       canSum: units.length === 1 && quantities.length === completedToday.length,
       total: quantities.reduce((sum, quantity) => sum + quantity, 0),
     };
-  }, [batches]);
+  }, [completedBatches]);
 
-  const weeklyPerformance = useMemo(() => {
-    const days = lastSevenDays();
-    const weekStart = days[0];
-    const weekEnd = new Date(days[days.length - 1]);
-    weekEnd.setHours(23, 59, 59, 999);
+  const periodPerformance = useMemo(() => {
+    const days = recentDays(periodDays);
+    const rangeStart = days[0];
+    const rangeEnd = new Date(days[days.length - 1]);
+    rangeEnd.setHours(23, 59, 59, 999);
 
-    const completedThisWeek = batches.filter((batch) => {
+    const completedInRange = completedBatches.filter((batch) => {
       if (batch.status !== "COMPLETED") {
         return false;
       }
@@ -300,23 +365,29 @@ export default function DashboardPage() {
         return false;
       }
 
-      return completedAt >= weekStart && completedAt <= weekEnd;
+      return completedAt >= rangeStart && completedAt <= rangeEnd;
     });
 
-    const units = uniqueUnits(completedThisWeek);
+    const units = uniqueUnits(completedInRange);
     const useQuantity =
       units.length === 1 &&
-      completedThisWeek.every(
+      completedInRange.every(
         (batch) =>
           batch.actualQuantity !== null &&
           Number.isFinite(batch.actualQuantity),
       );
 
-    const points = days.map((day) => {
-      const key = dayKey(day);
-      const dayBatches = completedThisWeek.filter((batch) => {
+    const bucketSize = periodDays === 90 ? 7 : 1;
+    const points = Array.from(
+      { length: Math.ceil(days.length / bucketSize) },
+      (_, bucketIndex) => {
+      const bucketDays = days.slice(bucketIndex * bucketSize, (bucketIndex + 1) * bucketSize);
+      const bucketStart = bucketDays[0];
+      const bucketEnd = new Date(bucketDays[bucketDays.length - 1]);
+      bucketEnd.setHours(23, 59, 59, 999);
+      const dayBatches = completedInRange.filter((batch) => {
         const completedAt = parseDate(batch.completedAt);
-        return completedAt ? dayKey(completedAt) === key : false;
+        return completedAt ? completedAt >= bucketStart && completedAt <= bucketEnd : false;
       });
 
       const value = useQuantity
@@ -327,24 +398,29 @@ export default function DashboardPage() {
         : dayBatches.length;
 
       return {
-        key,
-        label: day.toLocaleDateString("en-US", { weekday: "short" }),
+        key: dayKey(bucketStart),
+        label:
+          periodDays === 7 || periodDays === 90 || bucketIndex % 5 === 0 || bucketIndex === Math.ceil(days.length / bucketSize) - 1
+            ? periodDays === 7
+              ? bucketStart.toLocaleDateString("en-US", { weekday: "short" })
+              : bucketStart.toLocaleDateString("tr-TR", { day: "2-digit", month: "short" })
+            : "",
         value,
       };
     });
 
     const maxValue = Math.max(...points.map((point) => point.value), 0);
-    const weekTotal = points.reduce((sum, point) => sum + point.value, 0);
+    const periodTotal = points.reduce((sum, point) => sum + point.value, 0);
 
     return {
       points,
       maxValue,
-      weekTotal,
+      periodTotal,
       useQuantity,
       unit: useQuantity ? units[0] : null,
-      completedCount: completedThisWeek.length,
+      completedCount: completedInRange.length,
     };
-  }, [batches]);
+  }, [completedBatches, periodDays]);
 
   return (
     <section className="min-h-full bg-[#09090b] p-6 text-white lg:p-8">
@@ -515,16 +591,41 @@ export default function DashboardPage() {
             <div>
               <p className="text-lg font-semibold">Production Performance</p>
               <p className="mt-1 text-sm text-zinc-500">
-                Completed output over the last 7 days
+                Completed output over the last {periodDays} days
               </p>
             </div>
-            <div className="flex items-center gap-5 text-xs text-zinc-500">
+            <div className="flex flex-col items-end gap-4 sm:flex-row sm:items-center">
+              <label className="sr-only" htmlFor="dashboard-period">
+                Production performance date range
+              </label>
+              <select
+                id="dashboard-period"
+                value={periodDays}
+                onChange={(event) => setPeriodDays(Number(event.target.value) as 7 | 30 | 90)}
+                className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500"
+              >
+                <option value={7}>Last 7 days</option>
+                <option value={30}>Last 30 days</option>
+                <option value={90}>Last 90 days</option>
+              </select>
+              <div className="flex items-center gap-5 text-xs text-zinc-500">
               <span className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full bg-blue-500" />
-                {weeklyPerformance.useQuantity ? "Output" : "Completed batches"}
+                {periodPerformance.useQuantity ? "Output" : "Completed batches"}
               </span>
+              </div>
+              <button
+                type="button"
+                onClick={exportProductionPeriod}
+                disabled={productionLoading || productionExporting || completedBatches.length === 0}
+                className="rounded-lg border border-zinc-700 px-3 py-2 text-xs font-medium text-zinc-300 transition hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {productionExporting ? "Exporting…" : `Export ${completedBatches.length} batches`}
+              </button>
             </div>
           </div>
+
+          {productionExportError && <p role="alert" className="border-b border-zinc-800 px-6 py-2 text-xs text-red-400">{productionExportError}</p>}
 
           <div className="p-6">
             {productionLoading ? (
@@ -535,23 +636,23 @@ export default function DashboardPage() {
               <p className="py-16 text-center text-sm text-red-400">
                 Production performance could not be loaded.
               </p>
-            ) : weeklyPerformance.completedCount === 0 ? (
+            ) : periodPerformance.completedCount === 0 ? (
               <p className="py-16 text-center text-sm text-zinc-500">
-                No completed production in the last 7 days.
+                No completed production in the last {periodDays} days.
               </p>
             ) : (
               <>
                 <div className="mb-5 flex items-end justify-between">
                   <div>
                     <p className="text-2xl font-semibold">
-                      {weeklyPerformance.useQuantity
-                        ? `${weeklyPerformance.weekTotal} ${weeklyPerformance.unit}`
-                        : weeklyPerformance.weekTotal}
+                      {periodPerformance.useQuantity
+                        ? `${periodPerformance.periodTotal} ${periodPerformance.unit}`
+                        : periodPerformance.periodTotal}
                     </p>
                     <p className="mt-1 text-xs text-zinc-600">
-                      {weeklyPerformance.useQuantity
-                        ? "Total completed this week"
-                        : "Completed batches this week"}
+                      {periodPerformance.useQuantity
+                        ? `Total completed in ${periodDays} days`
+                        : `Completed batches in ${periodDays} days`}
                     </p>
                   </div>
                 </div>
@@ -561,12 +662,12 @@ export default function DashboardPage() {
                     {[100, 75, 50, 25, 0].map((value) => (
                       <div key={value} className="flex items-center gap-3">
                         <span className="w-8 text-right text-[10px] text-zinc-700">
-                          {weeklyPerformance.maxValue === 0
+                          {periodPerformance.maxValue === 0
                             ? value === 0
                               ? "0"
                               : ""
                             : Math.round(
-                                (weeklyPerformance.maxValue * value) / 100,
+                                (periodPerformance.maxValue * value) / 100,
                               )}
                         </span>
                         <div className="h-px flex-1 bg-zinc-800/70" />
@@ -575,7 +676,7 @@ export default function DashboardPage() {
                   </div>
 
                   <div className="absolute bottom-7 left-11 right-0 top-3 flex items-end justify-between gap-4">
-                    {weeklyPerformance.points.map((point) => (
+                    {periodPerformance.points.map((point) => (
                       <div
                         key={point.key}
                         className="flex h-full flex-1 items-end justify-center"
@@ -584,10 +685,10 @@ export default function DashboardPage() {
                           className="w-full max-w-12 rounded-t-md bg-blue-500/80 transition hover:bg-blue-400"
                           style={{
                             height:
-                              weeklyPerformance.maxValue === 0
+                              periodPerformance.maxValue === 0
                                 ? "0%"
                                 : `${Math.max(
-                                    (point.value / weeklyPerformance.maxValue) *
+                                    (point.value / periodPerformance.maxValue) *
                                       100,
                                     point.value > 0 ? 6 : 0,
                                   )}%`,
@@ -599,7 +700,7 @@ export default function DashboardPage() {
                   </div>
 
                   <div className="absolute bottom-0 left-11 right-0 flex justify-between text-[10px] text-zinc-600">
-                    {weeklyPerformance.points.map((point) => (
+                    {periodPerformance.points.map((point) => (
                       <span key={point.key}>{point.label}</span>
                     ))}
                   </div>
@@ -732,7 +833,15 @@ export default function DashboardPage() {
                       : "No stock alerts",
                 lowStock > 0 || statsError ? "warning" : "good",
               ],
-              ["Traceability", "Not available", "warning"],
+              [
+                "Traceability",
+                productionLoading || statsLoading
+                  ? "Checking lot links..."
+                  : productionError || statsError
+                    ? "Unavailable"
+                    : "Lot-to-production history ready",
+                productionError || statsError ? "warning" : "good",
+              ],
             ].map(([name, state, status]) => (
               <div key={name} className="flex items-center justify-between px-6 py-4">
                 <div className="flex items-center gap-3">
@@ -749,7 +858,7 @@ export default function DashboardPage() {
           <div className="flex items-center justify-between border-b border-zinc-800 p-6">
             <div>
               <p className="text-lg font-semibold">Recent Production</p>
-              <p className="mt-1 text-sm text-zinc-500">Latest batch activity</p>
+              <p className="mt-1 text-sm text-zinc-500">Open a batch to review its details</p>
             </div>
             <Link
               href="/production"
@@ -774,9 +883,11 @@ export default function DashboardPage() {
           ) : (
             <div className="divide-y divide-zinc-800">
               {recentBatches.map((batch) => (
-                <div
+                <Link
                   key={batch.id}
-                  className="grid grid-cols-[1fr_1.4fr_0.7fr_0.7fr] items-center gap-3 px-6 py-4"
+                  href={`/production/${batch.id}`}
+                  aria-label={`Open production batch ${batch.batchNo}, ${batch.productName}`}
+                  className="grid grid-cols-[1fr_1.4fr_0.7fr_0.7fr] items-center gap-3 px-6 py-4 transition hover:bg-zinc-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
                 >
                   <div>
                     <p className="text-sm font-medium">{batch.batchNo}</p>
@@ -806,7 +917,7 @@ export default function DashboardPage() {
                   >
                     {formatStatus(batch.status)}
                   </span>
-                </div>
+                </Link>
               ))}
             </div>
           )}
@@ -820,12 +931,17 @@ export default function DashboardPage() {
             <p className="mt-1 text-sm text-zinc-500">Items requiring operational attention</p>
           </div>
           <span className="rounded-full bg-red-500/10 px-3 py-1 text-xs font-medium text-red-400">
-            {statsLoading ? "..." : `${lowStock + (coaMissing > 0 ? 1 : 0)} active`}
+            {statsLoading
+              ? "..."
+              : `${Number(lowStock > 0) + Number(coaMissing > 0) + Number(expiredCoa > 0) + Number(expiringCoa > 0) + Number(missingExpiryCoa > 0)} alert types`}
           </span>
         </div>
 
         <div className="grid grid-cols-1 divide-y divide-zinc-800 md:grid-cols-2 md:divide-x md:divide-y-0">
-          <div className="flex items-center gap-4 p-5">
+          <Link
+            href="/warehouse?lowStock=true"
+            className="flex items-center gap-4 p-5 transition hover:bg-zinc-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+          >
             <StatusDot status={lowStock > 0 ? "warning" : "good"} />
             <div>
               <p className="text-sm font-medium text-zinc-200">Materials below threshold</p>
@@ -837,9 +953,13 @@ export default function DashboardPage() {
                     : `${lowStock} materials require replenishment`}
               </p>
             </div>
-          </div>
+            <ArrowRight />
+          </Link>
 
-          <div className="flex items-center gap-4 p-5">
+          <Link
+            href="/quality?coaStatus=PENDING"
+            className="flex items-center gap-4 p-5 transition hover:bg-zinc-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+          >
             <StatusDot status={coaMissing > 0 ? "warning" : "good"} />
             <div>
               <p className="text-sm font-medium text-zinc-200">Pending COA</p>
@@ -851,7 +971,62 @@ export default function DashboardPage() {
                     : `${coaMissing} materials have pending COA`}
               </p>
             </div>
-          </div>
+            <ArrowRight />
+          </Link>
+
+          <Link
+            href="/quality?coaExpiry=EXPIRED"
+            className="flex items-center gap-4 border-t-0 p-5 transition hover:bg-zinc-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 md:border-t md:border-zinc-800"
+          >
+            <StatusDot status={expiredCoa > 0 ? "critical" : "good"} />
+            <div>
+              <p className="text-sm font-medium text-zinc-200">Expired COA</p>
+              <p className="mt-1 text-xs text-zinc-600">
+                {statsLoading
+                  ? "Loading..."
+                  : statsError
+                    ? "Could not load COA alerts."
+                    : `${expiredCoa} lots have expired certificates`}
+              </p>
+            </div>
+            <ArrowRight />
+          </Link>
+
+          <Link
+            href="/quality?coaExpiry=EXPIRING_SOON"
+            className="flex items-center gap-4 border-t-0 p-5 transition hover:bg-zinc-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 md:border-t md:border-zinc-800"
+          >
+            <StatusDot status={expiringCoa > 0 ? "warning" : "good"} />
+            <div>
+              <p className="text-sm font-medium text-zinc-200">COA expiring soon</p>
+              <p className="mt-1 text-xs text-zinc-600">
+                {statsLoading
+                  ? "Loading..."
+                  : statsError
+                    ? "Could not load COA alerts."
+                    : `${expiringCoa} lots expire within 30 days`}
+              </p>
+            </div>
+            <ArrowRight />
+          </Link>
+
+          <Link
+            href="/quality?coaExpiry=MISSING_EXPIRY"
+            className="flex items-center gap-4 border-t-0 p-5 transition hover:bg-zinc-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 md:border-t md:border-zinc-800"
+          >
+            <StatusDot status={missingExpiryCoa > 0 ? "warning" : "good"} />
+            <div>
+              <p className="text-sm font-medium text-zinc-200">COA expiry date missing</p>
+              <p className="mt-1 text-xs text-zinc-600">
+                {statsLoading
+                  ? "Loading..."
+                  : statsError
+                    ? "Could not load COA alerts."
+                    : `${missingExpiryCoa} lots have no expiry date on the latest COA`}
+              </p>
+            </div>
+            <ArrowRight />
+          </Link>
         </div>
       </div>
     </section>

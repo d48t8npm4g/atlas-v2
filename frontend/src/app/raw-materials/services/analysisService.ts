@@ -82,27 +82,12 @@ export async function getAnalyses(
   rawMaterialId: string,
 ): Promise<LabAnalysis[]> {
   const url = `${API_URL}/${rawMaterialId}/analysis`;
+  const response = await apiFetch(url, {
+    method: "GET",
+    cache: "no-store",
+  });
 
-  console.log("📡 Fetching analyses:", url);
-
-  try {
-    const response = await apiFetch(url, {
-      method: "GET",
-      cache: "no-store",
-    });
-
-    const result = await handleResponse<LabAnalysis[]>(
-      response,
-      "Get analyses",
-    );
-
-    console.log("🧪 Analyses:", result);
-
-    return result;
-  } catch (error) {
-    console.error("❌ getAnalyses error:", error);
-    throw error;
-  }
+  return handleResponse<LabAnalysis[]>(response, "Get analyses");
 }
 
 export async function getAnalysis(

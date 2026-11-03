@@ -4,7 +4,7 @@ export interface CoaDocument {
   id: string;
   rawMaterialId: string;
   documentName: string;
-  documentNo: string;
+  documentNo: string | null;
   fileUrl: string | null;
   issueDate: string | null;
   expiryDate: string | null;
@@ -17,6 +17,13 @@ export interface CreateCoaData {
   documentName: string;
   documentNo: string;
   fileUrl?: string | null;
+  issueDate?: string | null;
+  expiryDate?: string | null;
+}
+
+export interface UpdateCoaData {
+  documentName?: string;
+  documentNo?: string | null;
   issueDate?: string | null;
   expiryDate?: string | null;
 }
@@ -68,6 +75,28 @@ export async function createCoa(
     throw new Error(
       `COA could not be created. HTTP ${response.status}: ${text}`,
     );
+  }
+
+  return response.json();
+}
+
+export async function updateCoa(
+  rawMaterialId: string,
+  coaId: string,
+  data: UpdateCoaData,
+): Promise<CoaDocument> {
+  const response = await apiFetch(
+    `${API_BASE_URL}/raw-materials/${rawMaterialId}/coa/${coaId}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    },
+  );
+
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`COA details could not be updated. HTTP ${response.status}: ${text}`);
   }
 
   return response.json();

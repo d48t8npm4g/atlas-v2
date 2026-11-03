@@ -7,13 +7,17 @@ import {
 import {
   AnalysisStatus,
   CoaStatus,
+  MaterialReleaseStatus,
   ProductionBatchStatus,
   Prisma,
 } from "../generated/prisma/client.js";
 
 import { PrismaService } from "../prisma/prisma.service.js";
+import { resolveReleaseStatus } from "../coa/release-status.js";
 import { CreateRawMaterialDto } from "./dto/create-raw-material.dto.js";
 import { UpdateRawMaterialDto } from "./dto/update-raw-material.dto.js";
+
+const LOW_STOCK_THRESHOLD = 20;
 
 interface FindAllRawMaterialsParams {
   search?: string;
@@ -21,6 +25,9 @@ interface FindAllRawMaterialsParams {
   warehouse?: string;
   coaStatus?: string;
   analysisStatus?: string;
+  releaseStatus?: string;
+  coaExpiry?: string;
+  lowStock?: string;
   page?: string | number;
   limit?: string | number;
 }
@@ -35,6 +42,9 @@ export class RawMaterialService {
     warehouse,
     coaStatus,
     analysisStatus,
+    releaseStatus,
+    coaExpiry,
+    lowStock,
     page,
     limit,
   }: FindAllRawMaterialsParams = {}) {
@@ -126,6 +136,96 @@ export class RawMaterialService {
         analysisStatus as AnalysisStatus;
     }
 
+    if (
+      releaseStatus &&
+      Object.values(MaterialReleaseStatus).includes(
+        releaseStatus as MaterialReleaseStatus,
+      )
+    ) {
+      if (releaseStatus === MaterialReleaseStatus.AVAILABLE) {
+        where.releaseStatus = MaterialReleaseStatus.AVAILABLE;
+        where.AND = [{ id: { notIn: await this.findExpiredAvailableMaterialIds() } }];
+      } else if (releaseStatus === MaterialReleaseStatus.QUARANTINE) {
+        const expiredAvailableIds = await this.findExpiredAvailableMaterialIds();
+        where.AND = [
+          {
+            OR: [
+              { releaseStatus: MaterialReleaseStatus.QUARANTINE },
+              { id: { in: expiredAvailableIds } },
+            ],
+          },
+        ];
+      } else {
+        where.releaseStatus = releaseStatus as MaterialReleaseStatus;
+      }
+    }
+
+    if (lowStock === "true") {
+      where.remaining = { lte: LOW_STOCK_THRESHOLD };
+    }
+
+    if (
+      coaExpiry === "EXPIRED" ||
+      coaExpiry === "EXPIRING_SOON" ||
+      coaExpiry === "MISSING_EXPIRY"
+    ) {
+      const now = new Date();
+      const todayStart = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+      );
+      const expiresSoonBefore = new Date(
+        todayStart.getTime() + 31 * 86_400_000,
+      );
+      let matchingRows: Array<{ id: string }>;
+      if (coaExpiry === "EXPIRED") {
+        matchingRows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+              SELECT rm."id" AS "id"
+              FROM "RawMaterial" AS rm
+              JOIN LATERAL (
+                SELECT coa."expiryDate"
+                FROM "CoaDocument" AS coa
+                WHERE coa."rawMaterialId" = rm."id"
+                ORDER BY coa."createdAt" DESC, coa."id" DESC
+                LIMIT 1
+              ) AS latest_coa ON TRUE
+              WHERE rm."archivedAt" IS NULL
+                AND latest_coa."expiryDate" IS NOT NULL
+                AND latest_coa."expiryDate" < ${todayStart}
+            `;
+      } else if (coaExpiry === "EXPIRING_SOON") {
+        matchingRows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+              SELECT rm."id" AS "id"
+              FROM "RawMaterial" AS rm
+              JOIN LATERAL (
+                SELECT coa."expiryDate"
+                FROM "CoaDocument" AS coa
+                WHERE coa."rawMaterialId" = rm."id"
+                ORDER BY coa."createdAt" DESC, coa."id" DESC
+                LIMIT 1
+              ) AS latest_coa ON TRUE
+              WHERE rm."archivedAt" IS NULL
+                AND latest_coa."expiryDate" >= ${todayStart}
+                AND latest_coa."expiryDate" < ${expiresSoonBefore}
+            `;
+      } else {
+        matchingRows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+          SELECT rm."id" AS "id"
+          FROM "RawMaterial" AS rm
+          JOIN LATERAL (
+            SELECT coa."expiryDate"
+            FROM "CoaDocument" AS coa
+            WHERE coa."rawMaterialId" = rm."id"
+            ORDER BY coa."createdAt" DESC, coa."id" DESC
+            LIMIT 1
+          ) AS latest_coa ON TRUE
+          WHERE rm."archivedAt" IS NULL
+            AND latest_coa."expiryDate" IS NULL
+        `;
+      }
+
+      where.id = { in: matchingRows.map(({ id }) => id) };
+    }
+
     /*
      * Total matching records
      */
@@ -136,7 +236,7 @@ export class RawMaterialService {
     /*
      * Paginated records
      */
-    const data = await this.prisma.rawMaterial.findMany({
+    const rows = await this.prisma.rawMaterial.findMany({
       where,
 
       skip: (currentPage - 1) * pageSize,
@@ -146,6 +246,25 @@ export class RawMaterialService {
       orderBy: {
         createdAt: "desc",
       },
+      include: {
+        coaDocuments: {
+          take: 1,
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: { status: true, expiryDate: true },
+        },
+      },
+    });
+    const data = rows.map(({ coaDocuments, ...material }) => {
+      const latestCoa = coaDocuments[0] ?? null;
+      return {
+        ...material,
+        releaseStatus: resolveReleaseStatus(
+          material.coaStatus,
+          material.analysisStatus,
+          latestCoa?.expiryDate ?? null,
+        ),
+        latestCoa,
+      };
     });
 
     const totalPages =
@@ -169,11 +288,69 @@ export class RawMaterialService {
     };
   }
 
+  async getFilterOptions() {
+    const [suppliers, warehouses] = await Promise.all([
+      this.prisma.rawMaterial.findMany({
+        where: { archivedAt: null },
+        distinct: ["supplier"],
+        orderBy: { supplier: "asc" },
+        select: { supplier: true },
+      }),
+      this.prisma.rawMaterial.findMany({
+        where: { archivedAt: null },
+        distinct: ["warehouse"],
+        orderBy: { warehouse: "asc" },
+        select: { warehouse: true },
+      }),
+    ]);
+
+    return {
+      suppliers: suppliers
+        .map(({ supplier }) => supplier.trim())
+        .filter(Boolean),
+      warehouses: warehouses
+        .map(({ warehouse }) => warehouse.trim())
+        .filter(Boolean),
+      coaStatuses: Object.values(CoaStatus),
+      analysisStatuses: Object.values(AnalysisStatus),
+    };
+  }
+
+  private async findExpiredAvailableMaterialIds(): Promise<string[]> {
+    const now = new Date();
+    const todayStart = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+    );
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT rm."id" AS "id"
+      FROM "RawMaterial" AS rm
+      JOIN LATERAL (
+        SELECT coa."expiryDate"
+        FROM "CoaDocument" AS coa
+        WHERE coa."rawMaterialId" = rm."id"
+        ORDER BY coa."createdAt" DESC, coa."id" DESC
+        LIMIT 1
+      ) AS latest_coa ON TRUE
+      WHERE rm."archivedAt" IS NULL
+        AND rm."releaseStatus"::text = ${MaterialReleaseStatus.AVAILABLE}
+        AND latest_coa."expiryDate" IS NOT NULL
+        AND latest_coa."expiryDate" < ${todayStart}
+    `;
+    return rows.map(({ id }) => id);
+  }
+
   async findOne(id: string) {
     const rawMaterial = await this.prisma.rawMaterial.findFirst({
       where: {
         id,
         archivedAt: null,
+      },
+      include: {
+        coaDocuments: {
+          take: 1,
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: { status: true, expiryDate: true },
+        },
       },
     });
 
@@ -181,7 +358,48 @@ export class RawMaterialService {
       throw new NotFoundException("Raw material not found.");
     }
 
-    return rawMaterial;
+    const { coaDocuments, ...material } = rawMaterial;
+    const latestCoa = coaDocuments[0] ?? null;
+    return {
+      ...material,
+      releaseStatus: resolveReleaseStatus(
+        material.coaStatus,
+        material.analysisStatus,
+        latestCoa?.expiryDate ?? null,
+      ),
+      latestCoa,
+    };
+  }
+
+  async getTraceability(id: string) {
+    const rawMaterial = await this.prisma.rawMaterial.findFirst({
+      where: { id, archivedAt: null },
+      select: { id: true },
+    });
+
+    if (!rawMaterial) {
+      throw new NotFoundException("Raw material not found.");
+    }
+
+    return this.prisma.productionBatchMaterial.findMany({
+      where: { rawMaterialId: id },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: {
+        id: true,
+        quantityUsed: true,
+        unit: true,
+        createdAt: true,
+        productionBatch: {
+          select: {
+            id: true,
+            batchNo: true,
+            productName: true,
+            status: true,
+            completedAt: true,
+          },
+        },
+      },
+    });
   }
 
   async create(dto: CreateRawMaterialDto) {
@@ -321,42 +539,95 @@ export class RawMaterialService {
   }
 
   async getDashboardStats() {
-    const totalMaterials =
-      await this.prisma.rawMaterial.count({
-        where: { archivedAt: null },
-      });
+    const now = new Date();
+    const todayStart = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+    );
+    const expiresSoonBefore = new Date(
+      todayStart.getTime() + 31 * 86_400_000,
+    );
 
-    const lowStock =
-      await this.prisma.rawMaterial.count({
+    const [
+      totalMaterials,
+      lowStock,
+      pendingAnalysis,
+      coaMissing,
+      expiredCoaRows,
+      expiringCoaRows,
+      missingExpiryCoaRows,
+    ] = await Promise.all([
+      this.prisma.rawMaterial.count({
+        where: { archivedAt: null },
+      }),
+      this.prisma.rawMaterial.count({
         where: {
           archivedAt: null,
-          remaining: {
-            lte: 20,
-          },
+          remaining: { lte: LOW_STOCK_THRESHOLD },
         },
-      });
-
-    const pendingAnalysis =
-      await this.prisma.rawMaterial.count({
+      }),
+      this.prisma.rawMaterial.count({
         where: {
           archivedAt: null,
           analysisStatus: "WAITING",
         },
-      });
-
-    const coaMissing =
-      await this.prisma.rawMaterial.count({
+      }),
+      this.prisma.rawMaterial.count({
         where: {
           archivedAt: null,
           coaStatus: "PENDING",
         },
-      });
+      }),
+      this.prisma.$queryRaw<Array<{ count: number }>>`
+        SELECT COUNT(*)::int AS "count"
+        FROM "RawMaterial" AS rm
+        JOIN LATERAL (
+          SELECT coa."expiryDate"
+          FROM "CoaDocument" AS coa
+          WHERE coa."rawMaterialId" = rm."id"
+          ORDER BY coa."createdAt" DESC, coa."id" DESC
+          LIMIT 1
+        ) AS latest_coa ON TRUE
+        WHERE rm."archivedAt" IS NULL
+          AND latest_coa."expiryDate" IS NOT NULL
+          AND latest_coa."expiryDate" < ${todayStart}
+      `,
+      this.prisma.$queryRaw<Array<{ count: number }>>`
+        SELECT COUNT(*)::int AS "count"
+        FROM "RawMaterial" AS rm
+        JOIN LATERAL (
+          SELECT coa."expiryDate"
+          FROM "CoaDocument" AS coa
+          WHERE coa."rawMaterialId" = rm."id"
+          ORDER BY coa."createdAt" DESC, coa."id" DESC
+          LIMIT 1
+        ) AS latest_coa ON TRUE
+        WHERE rm."archivedAt" IS NULL
+          AND latest_coa."expiryDate" >= ${todayStart}
+          AND latest_coa."expiryDate" < ${expiresSoonBefore}
+      `,
+      this.prisma.$queryRaw<Array<{ count: number }>>`
+        SELECT COUNT(*)::int AS "count"
+        FROM "RawMaterial" AS rm
+        JOIN LATERAL (
+          SELECT coa."expiryDate"
+          FROM "CoaDocument" AS coa
+          WHERE coa."rawMaterialId" = rm."id"
+          ORDER BY coa."createdAt" DESC, coa."id" DESC
+          LIMIT 1
+        ) AS latest_coa ON TRUE
+        WHERE rm."archivedAt" IS NULL
+          AND latest_coa."expiryDate" IS NULL
+      `,
+    ]);
 
     return {
       totalMaterials,
       lowStock,
       pendingAnalysis,
       coaMissing,
+      expiredCoa: expiredCoaRows[0]?.count ?? 0,
+      expiringCoa: expiringCoaRows[0]?.count ?? 0,
+      missingExpiryCoa: missingExpiryCoaRows[0]?.count ?? 0,
     };
   }
 }

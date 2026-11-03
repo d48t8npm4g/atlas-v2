@@ -6,6 +6,7 @@ import {
 } from "@nestjs/common";
 
 import {
+  Prisma,
   ProductionBatchStatus,
 } from "../generated/prisma/client.js";
 
@@ -13,25 +14,210 @@ import { PrismaService } from "../prisma/prisma.service.js";
 import { isCoaExpired } from "../coa/coa-expiry.js";
 import { CreateProductionBatchDto } from "./dto/create-production-batch.dto.js";
 
+function parseBatchDate(value: string | undefined, endExclusive = false) {
+  if (!value) return undefined;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new BadRequestException("Production dates must use YYYY-MM-DD format.");
+  }
+
+  const [year, month, day] = value.split("-").map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    throw new BadRequestException("Invalid production date.");
+  }
+  if (endExclusive) parsed.setUTCDate(parsed.getUTCDate() + 1);
+  return parsed;
+}
+
 @Injectable()
 export class ProductionBatchService {
   constructor(
     private readonly prisma: PrismaService,
   ) {}
 
-  async findAll() {
-    return this.prisma.productionBatch.findMany({
-      orderBy: {
-        createdAt: "desc",
-      },
-      include: {
-        materials: {
-          include: {
-            rawMaterial: true,
+  async findAll({
+    page,
+    limit,
+    search,
+    status,
+    createdFrom,
+    createdTo,
+  }: {
+    page?: string | number;
+    limit?: string | number;
+    search?: string;
+    status?: string;
+    createdFrom?: string;
+    createdTo?: string;
+  } = {}) {
+    const currentPage = Math.max(
+      Number.parseInt(String(page ?? "1"), 10) || 1,
+      1,
+    );
+    const pageSize = Math.min(
+      Math.max(Number.parseInt(String(limit ?? "25"), 10) || 25, 1),
+      100,
+    );
+
+    const term = search?.trim().slice(0, 100);
+    if (
+      status &&
+      !Object.values(ProductionBatchStatus).includes(
+        status as ProductionBatchStatus,
+      )
+    ) {
+      throw new BadRequestException("Production batch status is invalid.");
+    }
+
+    const where: Prisma.ProductionBatchWhereInput = {};
+    if (status) where.status = status as ProductionBatchStatus;
+    const fromDate = parseBatchDate(createdFrom);
+    const toDateExclusive = parseBatchDate(createdTo, true);
+    if (fromDate && toDateExclusive && fromDate >= toDateExclusive) {
+      throw new BadRequestException("Start date must be on or before end date.");
+    }
+    if (fromDate || toDateExclusive) {
+      where.createdAt = {
+        ...(fromDate ? { gte: fromDate } : {}),
+        ...(toDateExclusive ? { lt: toDateExclusive } : {}),
+      };
+    }
+    if (term) {
+      where.OR = [
+        { batchNo: { contains: term, mode: "insensitive" } },
+        { productName: { contains: term, mode: "insensitive" } },
+        {
+          materials: {
+            some: {
+              rawMaterial: {
+                is: {
+                  OR: [
+                    { lotNo: { contains: term, mode: "insensitive" } },
+                    { name: { contains: term, mode: "insensitive" } },
+                  ],
+                },
+              },
+            },
           },
         },
+      ];
+    }
+
+    const [total, statusCounts, data] = await Promise.all([
+      this.prisma.productionBatch.count({ where }),
+      this.prisma.productionBatch.groupBy({
+        by: ["status"],
+        _count: { _all: true },
+      }),
+      this.prisma.productionBatch.findMany({
+        where,
+        skip: (currentPage - 1) * pageSize,
+        take: pageSize,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        include: {
+          materials: {
+            include: {
+              rawMaterial: true,
+            },
+          },
+        },
+      }),
+    ]);
+
+    const countFor = (status: ProductionBatchStatus) =>
+      statusCounts.find((entry) => entry.status === status)?._count._all ?? 0;
+    const totalPages = total === 0 ? 0 : Math.ceil(total / pageSize);
+
+    return {
+      data,
+      meta: {
+        page: currentPage,
+        limit: pageSize,
+        total,
+        totalPages,
+        hasNextPage: currentPage < totalPages,
+        hasPreviousPage: currentPage > 1 && total > 0,
       },
-    });
+      summary: {
+        total,
+        planned: countFor(ProductionBatchStatus.PLANNED),
+        inProgress: countFor(ProductionBatchStatus.IN_PROGRESS),
+        completed: countFor(ProductionBatchStatus.COMPLETED),
+        cancelled: countFor(ProductionBatchStatus.CANCELLED),
+      },
+    };
+  }
+
+  async getDashboardSummary(from?: string) {
+    const requestedStart = from ? new Date(from) : null;
+    if (from && (!requestedStart || Number.isNaN(requestedStart.getTime()))) {
+      throw new BadRequestException("Dashboard date range is invalid.");
+    }
+
+    const rangeStart = requestedStart ?? new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const completedWhere = {
+      status: ProductionBatchStatus.COMPLETED,
+      completedAt: { gte: rangeStart },
+    };
+
+    const [total, statusCounts, recent, completedInRange] = await Promise.all([
+      this.prisma.productionBatch.count(),
+      this.prisma.productionBatch.groupBy({
+        by: ["status"],
+        _count: { _all: true },
+      }),
+      this.prisma.productionBatch.findMany({
+        take: 5,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: {
+          id: true,
+          batchNo: true,
+          productName: true,
+          status: true,
+          plannedQuantity: true,
+          actualQuantity: true,
+          unit: true,
+          startedAt: true,
+          completedAt: true,
+          createdAt: true,
+        },
+      }),
+      this.prisma.productionBatch.findMany({
+        where: completedWhere,
+        orderBy: [{ completedAt: "desc" }, { id: "desc" }],
+        select: {
+          id: true,
+          batchNo: true,
+          productName: true,
+          status: true,
+          plannedQuantity: true,
+          actualQuantity: true,
+          unit: true,
+          startedAt: true,
+          completedAt: true,
+          createdAt: true,
+        },
+      }),
+    ]);
+
+    const countFor = (status: ProductionBatchStatus) =>
+      statusCounts.find((entry) => entry.status === status)?._count._all ?? 0;
+
+    return {
+      summary: {
+        total,
+        planned: countFor(ProductionBatchStatus.PLANNED),
+        inProgress: countFor(ProductionBatchStatus.IN_PROGRESS),
+        completed: countFor(ProductionBatchStatus.COMPLETED),
+        cancelled: countFor(ProductionBatchStatus.CANCELLED),
+      },
+      recent,
+      completedInRange,
+    };
   }
 
   async search(query: string) {
@@ -46,6 +232,20 @@ export class ProductionBatchService {
         OR: [
           { batchNo: { contains: term, mode: "insensitive" } },
           { productName: { contains: term, mode: "insensitive" } },
+          {
+            materials: {
+              some: {
+                rawMaterial: {
+                  is: {
+                    OR: [
+                      { lotNo: { contains: term, mode: "insensitive" } },
+                      { name: { contains: term, mode: "insensitive" } },
+                    ],
+                  },
+                },
+              },
+            },
+          },
         ],
       },
       orderBy: { createdAt: "desc" },

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 
@@ -8,6 +8,7 @@ import { getRawMaterial } from "../../services/rawMaterialService";
 import {
   StockMovement,
   StockMovementType,
+  StockMovementsMeta,
   getStockMovements,
 } from "../../services/stockMovementService";
 import { RawMaterial } from "../../types";
@@ -38,6 +39,14 @@ const FILTER_OPTIONS: Array<{ value: "ALL" | StockMovementType; label: string }>
     { value: "RELEASE", label: MOVEMENT_TYPE_LABELS.RELEASE },
   ];
 
+const EMPTY_TYPE_COUNTS: Record<StockMovementType, number> = {
+  IN: 0,
+  OUT: 0,
+  ADJUSTMENT: 0,
+  RESERVATION: 0,
+  RELEASE: 0,
+};
+
 function formatDateTime(date: string) {
   return new Date(date).toLocaleString("tr-TR", {
     day: "2-digit",
@@ -64,54 +73,55 @@ export default function StockMovementsPage() {
 
   const [material, setMaterial] = useState<RawMaterial | null>(null);
   const [movements, setMovements] = useState<StockMovement[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [movementMeta, setMovementMeta] = useState<StockMovementsMeta | null>(null);
+  const [typeCounts, setTypeCounts] = useState(EMPTY_TYPE_COUNTS);
+  const [page, setPage] = useState(1);
+  const [materialLoading, setMaterialLoading] = useState(true);
+  const [movementsLoading, setMovementsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<"ALL" | StockMovementType>(
     "ALL",
   );
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 300);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [search]);
 
   useEffect(() => {
     let cancelled = false;
 
-    async function loadData() {
+    async function loadMaterial() {
+      setMaterialLoading(true);
       try {
-        setLoading(true);
-        setError(null);
-
-        const [materialData, movementData] = await Promise.all([
-          getRawMaterial(rawMaterialId),
-          getStockMovements(rawMaterialId),
-        ]);
-
-        if (cancelled) {
-          return;
-        }
-
+        const materialData = await getRawMaterial(rawMaterialId);
+        if (cancelled) return;
         setMaterial(materialData);
-        setMovements(movementData);
       } catch (err) {
-        if (cancelled) {
-          return;
-        }
-
+        if (cancelled) return;
         setMaterial(null);
-        setMovements([]);
         setError(
           err instanceof Error
             ? err.message
-            : "Stock movements could not be loaded.",
+            : "Raw material could not be loaded.",
         );
       } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
+        if (!cancelled) setMaterialLoading(false);
       }
     }
 
     if (rawMaterialId) {
-      loadData();
+      loadMaterial();
     }
 
     return () => {
@@ -119,55 +129,107 @@ export default function StockMovementsPage() {
     };
   }, [rawMaterialId, reloadKey]);
 
-  const filteredMovements = useMemo(() => {
-    const query = search.trim().toLowerCase();
+  useEffect(() => {
+    let cancelled = false;
 
-    return movements
-      .filter((movement) => {
-        if (typeFilter !== "ALL" && movement.type !== typeFilter) {
-          return false;
-        }
-
-        if (!query) {
-          return true;
-        }
-
-        const haystack = [
-          MOVEMENT_TYPE_LABELS[movement.type],
-          movement.type,
-          String(movement.quantity),
-          movement.unit,
-          movement.referenceNo ?? "",
-          movement.reason ?? "",
-          movement.notes ?? "",
-        ]
-          .join(" ")
-          .toLowerCase();
-
-        return haystack.includes(query);
-      })
-      .sort(
-        (a, b) =>
-          new Date(b.movementDate).getTime() -
-          new Date(a.movementDate).getTime(),
-      );
-  }, [movements, search, typeFilter]);
-
-  const typeCounts = useMemo(() => {
-    const counts: Record<StockMovementType, number> = {
-      IN: 0,
-      OUT: 0,
-      ADJUSTMENT: 0,
-      RESERVATION: 0,
-      RELEASE: 0,
-    };
-
-    for (const movement of movements) {
-      counts[movement.type] += 1;
+    async function loadMovements() {
+      setMovementsLoading(true);
+      try {
+        setError(null);
+        const movementData = await getStockMovements(
+          rawMaterialId,
+          page,
+          25,
+          debouncedSearch,
+          typeFilter,
+          fromDate,
+          toDate,
+        );
+        if (cancelled) return;
+        setMovements(movementData.data);
+        setMovementMeta(movementData.meta);
+        setTypeCounts(movementData.countsByType);
+      } catch (err) {
+        if (cancelled) return;
+        setMovements([]);
+        setMovementMeta(null);
+        setTypeCounts(EMPTY_TYPE_COUNTS);
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Stock movements could not be loaded.",
+        );
+      } finally {
+        if (!cancelled) setMovementsLoading(false);
+      }
     }
 
-    return counts;
-  }, [movements]);
+    if (rawMaterialId) {
+      loadMovements();
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [rawMaterialId, page, reloadKey, debouncedSearch, typeFilter, fromDate, toDate]);
+
+  async function exportMovements() {
+    setExporting(true);
+    setExportError(null);
+    try {
+      const firstPage = await getStockMovements(
+        rawMaterialId, 1, 100, debouncedSearch, typeFilter, fromDate, toDate,
+      );
+      const allMovements = [...firstPage.data];
+      for (let currentPage = 2; currentPage <= firstPage.meta.totalPages; currentPage += 1) {
+        const result = await getStockMovements(
+          rawMaterialId, currentPage, 100, debouncedSearch, typeFilter, fromDate, toDate,
+        );
+        allMovements.push(...result.data);
+      }
+
+      const csvCell = (value: unknown) => {
+        let text = value == null ? "" : String(value);
+        if (typeof value !== "number" && /^\s*[=+@\-]/.test(text)) text = `'${text}`;
+        return `"${text.replaceAll('"', '""')}"`;
+      };
+      const rows = [
+        ["Date", "Type", "Quantity", "Unit", "Reference", "Reason", "Notes"],
+        ...allMovements.map((movement) => [
+          new Date(movement.movementDate).toISOString(),
+          MOVEMENT_TYPE_LABELS[movement.type],
+          movement.quantity,
+          movement.unit,
+          movement.referenceNo,
+          movement.reason,
+          movement.notes,
+        ]),
+      ];
+      const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `stock-movements-${material?.lotNo ?? rawMaterialId}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : "CSV export failed.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  function clearFilters() {
+    setPage(1);
+    setSearch("");
+    setTypeFilter("ALL");
+    setFromDate("");
+    setToDate("");
+  }
+
+  const filteredMovements = movements;
+  const loading = materialLoading || movementsLoading;
 
   if (loading) {
     return (
@@ -258,7 +320,7 @@ export default function StockMovementsPage() {
                 </span>
 
                 <span className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs font-medium uppercase text-zinc-400">
-                  {movements.length} movements
+                  {movementMeta?.total ?? movements.length} matching movements
                 </span>
               </div>
 
@@ -305,16 +367,19 @@ export default function StockMovementsPage() {
               <div>
                 <h2 className="text-lg font-semibold">Movement History</h2>
                 <p className="mt-1 text-sm text-zinc-500">
-                  Showing movements for this raw material lot only.
+                Search, type and date filters cover the full history for this lot. Counts by type show all movements.
                 </p>
               </div>
 
-              <div className="flex flex-col gap-3 sm:flex-row">
+              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                 <div className="relative min-w-[220px] flex-1">
                   <input
                     type="search"
                     value={search}
-                    onChange={(event) => setSearch(event.target.value)}
+                    onChange={(event) => {
+                      setPage(1);
+                      setSearch(event.target.value);
+                    }}
                     placeholder="Search reference, reason, notes..."
                     aria-label="Search stock movements"
                     autoComplete="off"
@@ -325,9 +390,10 @@ export default function StockMovementsPage() {
                 <select
                   value={typeFilter}
                   onChange={(event) =>
-                    setTypeFilter(
-                      event.target.value as "ALL" | StockMovementType,
-                    )
+                    {
+                      setPage(1);
+                      setTypeFilter(event.target.value as "ALL" | StockMovementType);
+                    }
                   }
                   aria-label="Filter by movement type"
                   className="rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-2.5 text-sm text-zinc-200 outline-none transition hover:border-zinc-600 focus:border-amber-500"
@@ -338,11 +404,48 @@ export default function StockMovementsPage() {
                     </option>
                   ))}
                 </select>
+                <label className="flex flex-col gap-1 text-xs text-zinc-500">
+                  From date
+                  <input
+                    type="date"
+                    value={fromDate}
+                    max={toDate || undefined}
+                    onChange={(event) => { setPage(1); setFromDate(event.target.value); }}
+                    className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 outline-none focus:border-amber-500"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-xs text-zinc-500">
+                  To date
+                  <input
+                    type="date"
+                    value={toDate}
+                    min={fromDate || undefined}
+                    onChange={(event) => { setPage(1); setToDate(event.target.value); }}
+                    className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 outline-none focus:border-amber-500"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  disabled={!search && typeFilter === "ALL" && !fromDate && !toDate}
+                  className="self-end rounded-xl border border-zinc-700 px-3 py-2 text-sm text-zinc-300 hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Clear filters
+                </button>
+                <button
+                  type="button"
+                  onClick={exportMovements}
+                  disabled={exporting || !movementMeta?.total || search.trim() !== debouncedSearch}
+                  className="self-end rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-black hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {exporting ? "Exporting..." : `Export ${movementMeta?.total ?? 0} rows`}
+                </button>
               </div>
             </div>
+            {exportError && <p role="alert" className="mt-3 text-sm text-red-400">{exportError}</p>}
           </div>
 
-          {movements.length === 0 && (
+          {movements.length === 0 && movementMeta?.total === 0 && !search.trim() && typeFilter === "ALL" && !fromDate && !toDate && (
             <div className="px-6 py-16 text-center">
               <p className="text-sm font-medium text-zinc-300">
                 No stock movements yet
@@ -354,13 +457,13 @@ export default function StockMovementsPage() {
             </div>
           )}
 
-          {movements.length > 0 && filteredMovements.length === 0 && (
+          {movements.length === 0 && movementMeta?.total === 0 && (search.trim() || typeFilter !== "ALL" || fromDate || toDate) && (
             <div className="px-6 py-16 text-center">
               <p className="text-sm font-medium text-zinc-300">
                 No matching movements
               </p>
               <p className="mt-2 text-sm text-zinc-600">
-                Try a different search term or movement type filter.
+                Try changing the search, movement type or date range.
               </p>
             </div>
           )}
@@ -485,6 +588,36 @@ export default function StockMovementsPage() {
                 ))}
               </div>
             </>
+          )}
+
+          {movementMeta && movementMeta.totalPages > 1 && (
+            <div className="flex flex-col gap-3 border-t border-zinc-800 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-sm text-zinc-500">
+                Showing {(movementMeta.page - 1) * movementMeta.limit + 1}–
+                {Math.min(movementMeta.page * movementMeta.limit, movementMeta.total)} of {movementMeta.total}
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={!movementMeta.hasPreviousPage || loading}
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                  className="rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-300 transition hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <span className="px-2 py-2 text-sm text-zinc-500">
+                  Page {movementMeta.page} of {movementMeta.totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={!movementMeta.hasNextPage || loading}
+                  onClick={() => setPage((current) => current + 1)}
+                  className="rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-300 transition hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
           )}
         </section>
       </div>

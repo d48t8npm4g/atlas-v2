@@ -7,7 +7,9 @@ import Filters from "./components/Filters";
 import MaterialsTable from "./components/MaterialsTable";
 
 import {
+  getRawMaterialFilterOptions,
   getRawMaterialsPaginated,
+  RawMaterialFilterOptions,
   RawMaterialsMeta,
 } from "./services/rawMaterialService";
 
@@ -19,6 +21,7 @@ export interface RawMaterialFilters {
   warehouse: string;
   coaStatus: string;
   analysisStatus: string;
+  releaseStatus: string;
 }
 
 const DEFAULT_META: RawMaterialsMeta = {
@@ -46,6 +49,7 @@ export default function RawMaterialsPage() {
       warehouse: "",
       coaStatus: "",
       analysisStatus: "",
+      releaseStatus: "",
     });
 
   const [page, setPage] = useState(1);
@@ -53,6 +57,33 @@ export default function RawMaterialsPage() {
 
   const [meta, setMeta] =
     useState<RawMaterialsMeta>(DEFAULT_META);
+  const [filterOptions, setFilterOptions] = useState<RawMaterialFilterOptions>({
+    suppliers: [],
+    warehouses: [],
+    coaStatuses: [],
+    analysisStatuses: [],
+  });
+  const [filterOptionsError, setFilterOptionsError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+
+    getRawMaterialFilterOptions()
+      .then((options) => {
+        if (active) setFilterOptions(options);
+      })
+      .catch(() => {
+        if (active) {
+          setFilterOptionsError("Filter values could not be loaded.");
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   /*
    * Search debounce
@@ -92,6 +123,7 @@ export default function RawMaterialsPage() {
             warehouse: filters.warehouse,
             coaStatus: filters.coaStatus,
             analysisStatus: filters.analysisStatus,
+            releaseStatus: filters.releaseStatus,
             page,
             limit,
           });
@@ -135,52 +167,6 @@ export default function RawMaterialsPage() {
   ]);
 
   /*
-   * Filter options
-   *
-   * Şimdilik mevcut API sonucundaki gerçek değerlerden
-   * oluşturuluyor.
-   */
-  const suppliers = useMemo(() => {
-    return Array.from(
-      new Set(
-        materials
-          .map((material) => material.supplier)
-          .filter(Boolean),
-      ),
-    ).sort();
-  }, [materials]);
-
-  const warehouses = useMemo(() => {
-    return Array.from(
-      new Set(
-        materials
-          .map((material) => material.warehouse)
-          .filter(Boolean),
-      ),
-    ).sort();
-  }, [materials]);
-
-  const coaStatuses = useMemo(() => {
-    return Array.from(
-      new Set(
-        materials
-          .map((material) => material.coaStatus)
-          .filter(Boolean),
-      ),
-    ).sort();
-  }, [materials]);
-
-  const analysisStatuses = useMemo(() => {
-    return Array.from(
-      new Set(
-        materials
-          .map((material) => material.analysisStatus)
-          .filter(Boolean),
-      ),
-    ).sort();
-  }, [materials]);
-
-  /*
    * Filter change
    *
    * Her filtre değişiminde ilk sayfaya dönüyoruz.
@@ -206,6 +192,7 @@ export default function RawMaterialsPage() {
       warehouse: "",
       coaStatus: "",
       analysisStatus: "",
+      releaseStatus: "",
     });
 
     setPage(1);
@@ -250,6 +237,65 @@ export default function RawMaterialsPage() {
   const hasActiveFilters = Object.values(
     filters,
   ).some(Boolean);
+
+  const exportAllFilteredMaterials = async () => {
+    setExporting(true);
+    setExportError("");
+    try {
+      const fetchPage = (requestedPage: number) =>
+        getRawMaterialsPaginated({
+          search: debouncedSearch,
+          supplier: filters.supplier,
+          warehouse: filters.warehouse,
+          coaStatus: filters.coaStatus,
+          analysisStatus: filters.analysisStatus,
+          releaseStatus: filters.releaseStatus,
+          page: requestedPage,
+          limit: 100,
+        });
+
+      const firstPage = await fetchPage(1);
+      const allMaterials = [...firstPage.data];
+      for (let requestedPage = 2; requestedPage <= firstPage.meta.totalPages; requestedPage += 1) {
+        const result = await fetchPage(requestedPage);
+        allMaterials.push(...result.data);
+      }
+
+      const csvCell = (value: unknown) => {
+        let text = value == null ? "" : String(value);
+        if (typeof value !== "number" && /^\s*[=+@\-]/.test(text)) text = `'${text}`;
+        return `"${text.replace(/"/g, '""')}"`;
+      };
+      const rows: unknown[][] = [
+        ["Lot", "Material", "Supplier", "Warehouse", "Total quantity", "Reserved", "Remaining", "Unit", "Analysis status", "COA status", "Release status", "Latest COA expiry"],
+        ...allMaterials.map((material) => [
+          material.lotNo,
+          material.name,
+          material.supplier,
+          material.warehouse,
+          material.quantity,
+          material.reserved ?? 0,
+          material.remaining,
+          material.unit,
+          material.analysisStatus,
+          material.latestCoa?.status ?? material.coaStatus,
+          material.releaseStatus ?? "",
+          material.latestCoa?.expiryDate ?? "",
+        ]),
+      ];
+      const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
+      const objectUrl = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `atlas-raw-materials-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (failure) {
+      setExportError(failure instanceof Error ? failure.message : "Raw material export failed.");
+    } finally {
+      setExporting(false);
+    }
+  };
 
   /*
    * Pagination buttons
@@ -321,14 +367,34 @@ export default function RawMaterialsPage() {
 
         <Filters
           filters={filters}
-          suppliers={suppliers}
-          warehouses={warehouses}
-          coaStatuses={coaStatuses}
-          analysisStatuses={analysisStatuses}
+          suppliers={filterOptions.suppliers}
+          warehouses={filterOptions.warehouses}
+          coaStatuses={filterOptions.coaStatuses}
+          analysisStatuses={filterOptions.analysisStatuses}
           onFilterChange={handleFilterChange}
           onClear={clearFilters}
           hasActiveFilters={hasActiveFilters}
         />
+        {filterOptionsError && (
+          <p className="mb-4 text-xs text-amber-400" role="status">
+            {filterOptionsError}
+          </p>
+        )}
+
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-zinc-500" aria-live="polite">
+            {loading ? "Updating inventory…" : `${meta.total} matching lots`}
+          </p>
+          <button
+            type="button"
+            onClick={exportAllFilteredMaterials}
+            disabled={exporting || loading || !meta.total || search.trim() !== debouncedSearch}
+            className="rounded-lg border border-zinc-700 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:border-amber-500/50 hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {exporting ? "Exporting…" : `Export ${meta.total} lots`}
+          </button>
+        </div>
+        {exportError && <p role="alert" className="mb-4 text-sm text-red-400">{exportError}</p>}
 
         <MaterialsTable
           materials={materials}

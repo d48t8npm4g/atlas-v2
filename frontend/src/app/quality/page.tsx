@@ -17,6 +17,7 @@ import {
 } from "@/app/raw-materials/types";
 
 const MATERIAL_PAGE_LIMIT = 25;
+const EXPORT_PAGE_LIMIT = 100;
 
 const EMPTY_META: RawMaterialsMeta = {
   page: 1,
@@ -66,19 +67,139 @@ function formatStatus(status: string) {
   return status.replace(/_/g, " ");
 }
 
+function csvCell(value: string | number | null | undefined) {
+  let text = value == null ? "" : String(value);
+  if (/^\s*[=+\-@]/.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function QualityMetric({
+  title,
+  value,
+  description,
+  loading,
+  selected,
+  onClick,
+  valueClassName = "text-white",
+}: {
+  title: string;
+  value: number | null;
+  description: string;
+  loading: boolean;
+  selected: boolean;
+  onClick: () => void;
+  valueClassName?: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onClick}
+      className={`w-full rounded-xl border p-5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+        selected
+          ? "border-blue-500/60 bg-blue-500/[0.07]"
+          : "border-zinc-800 bg-[#111113] hover:border-zinc-700"
+      }`}
+    >
+      <p className="text-sm text-zinc-500">{title}</p>
+      <p className={`mt-4 text-3xl font-semibold tracking-tight ${valueClassName}`}>
+        {loading ? "..." : value ?? "—"}
+      </p>
+      <p className="mt-1 text-xs text-zinc-600">{description}</p>
+      <p className="mt-3 text-[10px] font-medium uppercase tracking-wider text-blue-400">
+        {selected ? "Filtered below" : "Click to filter"}
+      </p>
+    </button>
+  );
+}
+
+function coaExpiryLabel(material: RawMaterial) {
+  const expiryDate = material.latestCoa?.expiryDate;
+  if (!material.latestCoa) {
+    return { text: "No COA document", className: "text-zinc-600" };
+  }
+  if (!expiryDate) {
+    return { text: "Expiry date not recorded", className: "text-zinc-600" };
+  }
+
+  const dateKey = expiryDate.slice(0, 10);
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const date = new Date(`${dateKey}T12:00:00`).toLocaleDateString("tr-TR");
+
+  if (dateKey < todayKey) {
+    return { text: `Expired ${date}`, className: "text-red-400" };
+  }
+
+  const expiryDay = Date.parse(`${dateKey}T00:00:00.000Z`);
+  const today = Date.parse(`${todayKey}T00:00:00.000Z`);
+  const daysRemaining = Math.round((expiryDay - today) / 86_400_000);
+
+  if (daysRemaining <= 30) {
+    return {
+      text: daysRemaining === 0 ? "Expires today" : `Expires in ${daysRemaining} days`,
+      className: "text-amber-400",
+    };
+  }
+
+  return { text: `Valid through ${date}`, className: "text-emerald-400" };
+}
+
 export default function QualityPage() {
   const [materials, setMaterials] = useState<RawMaterial[]>([]);
   const [meta, setMeta] = useState<RawMaterialsMeta>(EMPTY_META);
+  const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [analysisFilter, setAnalysisFilter] = useState<AnalysisStatus | "">("");
+  const [coaFilter, setCoaFilter] = useState<CoaStatus | "">("");
+  const [coaExpiryFilter, setCoaExpiryFilter] = useState<"" | "EXPIRED" | "EXPIRING_SOON" | "MISSING_EXPIRY">("");
+  const [releaseFilter, setReleaseFilter] = useState<ReleaseStatus | "">("");
   const [page, setPage] = useState(1);
   const [totalMaterials, setTotalMaterials] = useState<number | null>(null);
   const [pendingAnalysis, setPendingAnalysis] = useState<number | null>(null);
   const [pendingCoa, setPendingCoa] = useState<number | null>(null);
+  const [expiredCoa, setExpiredCoa] = useState<number | null>(null);
+  const [expiringCoa, setExpiringCoa] = useState<number | null>(null);
+  const [missingExpiryCoa, setMissingExpiryCoa] = useState<number | null>(null);
 
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [filtersReady, setFiltersReady] = useState(false);
 
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const query = new URLSearchParams(window.location.search);
+      if (query.get("coaStatus") === "PENDING") {
+        setCoaFilter("PENDING");
+      }
+      const analysisStatus = query.get("analysisStatus");
+      if (analysisStatus === "WAITING" || analysisStatus === "IN_PROGRESS" || analysisStatus === "COMPLETED") {
+        setAnalysisFilter(analysisStatus);
+      }
+      const coaExpiry = query.get("coaExpiry");
+      if (coaExpiry === "EXPIRED" || coaExpiry === "EXPIRING_SOON" || coaExpiry === "MISSING_EXPIRY") {
+        setCoaExpiryFilter(coaExpiry);
+      }
+      setFiltersReady(true);
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!filtersReady) return;
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 350);
+
+    return () => window.clearTimeout(timer);
+  }, [filtersReady, search]);
+
+  useEffect(() => {
+    if (!filtersReady) return;
     let cancelled = false;
 
     async function loadQuality() {
@@ -89,6 +210,11 @@ export default function QualityPage() {
         const [stats, materialsResponse] = await Promise.all([
           getRawMaterialDashboardStats(),
           getRawMaterialsPaginated({
+            search: debouncedSearch,
+            analysisStatus: analysisFilter,
+            coaStatus: coaFilter,
+            coaExpiry: coaExpiryFilter || undefined,
+            releaseStatus: releaseFilter,
             page,
             limit: MATERIAL_PAGE_LIMIT,
           }),
@@ -101,6 +227,9 @@ export default function QualityPage() {
         setTotalMaterials(stats.totalMaterials);
         setPendingAnalysis(stats.pendingAnalysis);
         setPendingCoa(stats.coaMissing);
+        setExpiredCoa(stats.expiredCoa);
+        setExpiringCoa(stats.expiringCoa);
+        setMissingExpiryCoa(stats.missingExpiryCoa);
         setMaterials(materialsResponse.data);
         setMeta(materialsResponse.meta);
       } catch (err) {
@@ -113,6 +242,9 @@ export default function QualityPage() {
         setTotalMaterials(null);
         setPendingAnalysis(null);
         setPendingCoa(null);
+        setExpiredCoa(null);
+        setExpiringCoa(null);
+        setMissingExpiryCoa(null);
         setError(
           err instanceof Error
             ? err.message
@@ -130,7 +262,115 @@ export default function QualityPage() {
     return () => {
       cancelled = true;
     };
-  }, [page, reloadKey]);
+  }, [analysisFilter, coaExpiryFilter, coaFilter, debouncedSearch, filtersReady, page, releaseFilter, reloadKey]);
+
+  const hasFilters = Boolean(search.trim() || analysisFilter || coaFilter || coaExpiryFilter || releaseFilter);
+
+  function clearFilters() {
+    setSearch("");
+    setDebouncedSearch("");
+    setAnalysisFilter("");
+    setCoaFilter("");
+    setCoaExpiryFilter("");
+    setReleaseFilter("");
+    setPage(1);
+  }
+
+  function applyQualityShortcut(
+    shortcut: "ALL" | "ANALYSIS" | "COA" | "EXPIRED" | "EXPIRING_SOON" | "MISSING_EXPIRY",
+  ) {
+    if (shortcut === "ALL") {
+      clearFilters();
+      return;
+    }
+
+    const selected =
+      (shortcut === "ANALYSIS" && analysisFilter === "WAITING") ||
+      (shortcut === "COA" && coaFilter === "PENDING") ||
+      (shortcut === "EXPIRED" && coaExpiryFilter === "EXPIRED") ||
+      (shortcut === "EXPIRING_SOON" && coaExpiryFilter === "EXPIRING_SOON") ||
+      (shortcut === "MISSING_EXPIRY" && coaExpiryFilter === "MISSING_EXPIRY");
+
+    setAnalysisFilter(!selected && shortcut === "ANALYSIS" ? "WAITING" : "");
+    setCoaFilter(!selected && shortcut === "COA" ? "PENDING" : "");
+    setCoaExpiryFilter(
+      !selected && ["EXPIRED", "EXPIRING_SOON", "MISSING_EXPIRY"].includes(shortcut)
+        ? shortcut as "EXPIRED" | "EXPIRING_SOON" | "MISSING_EXPIRY"
+        : "",
+    );
+    setReleaseFilter("");
+    setPage(1);
+  }
+
+  async function exportQualityCsv() {
+    setExporting(true);
+    setExportError(null);
+
+    try {
+      const params = {
+        search: search.trim(),
+        analysisStatus: analysisFilter,
+        coaStatus: coaFilter,
+        coaExpiry: coaExpiryFilter || undefined,
+        releaseStatus: releaseFilter,
+        limit: EXPORT_PAGE_LIMIT,
+      };
+      const firstPage = await getRawMaterialsPaginated({ ...params, page: 1 });
+      const rows = [...firstPage.data];
+
+      for (let nextPage = 2; nextPage <= firstPage.meta.totalPages; nextPage += 1) {
+        const result = await getRawMaterialsPaginated({ ...params, page: nextPage });
+        rows.push(...result.data);
+      }
+
+      const headings = [
+        "Lot number",
+        "Material",
+        "Supplier",
+        "Warehouse",
+        "Analysis status",
+        "COA status",
+        "Release status",
+        "Latest COA expiry date",
+        "Remaining quantity",
+        "Unit",
+      ];
+      const lines = [
+        headings.map(csvCell).join(","),
+        ...rows.map((material) =>
+          [
+            material.lotNo,
+            material.name,
+            material.supplier,
+            material.warehouse,
+            formatStatus(material.analysisStatus),
+            formatStatus(material.latestCoa?.status ?? material.coaStatus),
+            material.releaseStatus ? formatStatus(material.releaseStatus) : "",
+            material.latestCoa?.expiryDate?.slice(0, 10) ?? "",
+            material.remaining,
+            material.unit,
+          ].map(csvCell).join(","),
+        ),
+      ];
+      const blob = new Blob([`\uFEFF${lines.join("\r\n")}`], {
+        type: "text/csv;charset=utf-8",
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `atlas-quality-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setExportError(
+        err instanceof Error ? err.message : "Quality data export failed.",
+      );
+    } finally {
+      setExporting(false);
+    }
+  }
 
   return (
     <section className="min-h-full bg-[#09090b] text-white">
@@ -166,45 +406,198 @@ export default function QualityPage() {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <div className="rounded-xl border border-zinc-800 bg-[#111113] p-5">
-              <p className="text-sm text-zinc-500">Total lots</p>
-              {loading ? (
-                <p className="mt-4 text-3xl font-semibold tracking-tight">...</p>
-              ) : (
-                <p className="mt-4 text-3xl font-semibold tracking-tight">
-                  {totalMaterials ?? 0}
-                </p>
-              )}
-              <p className="mt-1 text-xs text-zinc-600">Raw material lots</p>
-            </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <QualityMetric
+              title="Total lots"
+              value={totalMaterials}
+              description="All active raw material lots"
+              loading={loading}
+              selected={!hasFilters}
+              onClick={() => applyQualityShortcut("ALL")}
+            />
+            <QualityMetric
+              title="Pending analysis"
+              value={pendingAnalysis}
+              description="Lots waiting for analysis"
+              loading={loading}
+              selected={analysisFilter === "WAITING"}
+              onClick={() => applyQualityShortcut("ANALYSIS")}
+              valueClassName="text-amber-400"
+            />
+            <QualityMetric
+              title="Pending COA"
+              value={pendingCoa}
+              description="Lots with COA status pending"
+              loading={loading}
+              selected={coaFilter === "PENDING"}
+              onClick={() => applyQualityShortcut("COA")}
+              valueClassName="text-amber-400"
+            />
+            <QualityMetric
+              title="Expired COA"
+              value={expiredCoa}
+              description="Latest COA expiry date has passed"
+              loading={loading}
+              selected={coaExpiryFilter === "EXPIRED"}
+              onClick={() => applyQualityShortcut("EXPIRED")}
+              valueClassName="text-red-400"
+            />
+            <QualityMetric
+              title="COA expiring soon"
+              value={expiringCoa}
+              description="Expires in the next 30 days"
+              loading={loading}
+              selected={coaExpiryFilter === "EXPIRING_SOON"}
+              onClick={() => applyQualityShortcut("EXPIRING_SOON")}
+              valueClassName="text-amber-400"
+            />
+            <QualityMetric
+              title="Missing expiry date"
+              value={missingExpiryCoa}
+              description="Latest COA has no expiry date"
+              loading={loading}
+              selected={coaExpiryFilter === "MISSING_EXPIRY"}
+              onClick={() => applyQualityShortcut("MISSING_EXPIRY")}
+              valueClassName="text-amber-400"
+            />
+          </div>
 
-            <div className="rounded-xl border border-zinc-800 bg-[#111113] p-5">
-              <p className="text-sm text-zinc-500">Pending analysis</p>
-              {loading ? (
-                <p className="mt-4 text-3xl font-semibold tracking-tight">...</p>
-              ) : (
-                <p className="mt-4 text-3xl font-semibold tracking-tight text-amber-400">
-                  {pendingAnalysis ?? 0}
-                </p>
-              )}
-              <p className="mt-1 text-xs text-zinc-600">
-                Lots with analysis status WAITING
-              </p>
+          <div className="mt-6 rounded-xl border border-zinc-800 bg-[#111113] p-4 sm:p-5">
+            <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-[minmax(220px,1fr)_180px_180px_190px_180px_auto] 2xl:items-end">
+              <div>
+                <label
+                  className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500"
+                  htmlFor="quality-coa-expiry-filter"
+                >
+                  COA validity
+                </label>
+                <select
+                  id="quality-coa-expiry-filter"
+                  value={coaExpiryFilter}
+                  onChange={(event) => {
+                    setCoaExpiryFilter(event.target.value as "" | "EXPIRED" | "EXPIRING_SOON" | "MISSING_EXPIRY");
+                    setPage(1);
+                  }}
+                  className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500"
+                >
+                  <option value="">All validity dates</option>
+                  <option value="EXPIRED">Expired</option>
+                  <option value="EXPIRING_SOON">Expires within 30 days</option>
+                  <option value="MISSING_EXPIRY">Expiry date missing</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500"
+                  htmlFor="quality-search"
+                >
+                  Search lots
+                </label>
+                <input
+                  id="quality-search"
+                  type="search"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Lot number, material, or supplier"
+                  className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none placeholder:text-zinc-500 focus:border-blue-500"
+                />
+              </div>
+              <div>
+                <label
+                  className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500"
+                  htmlFor="quality-analysis-filter"
+                >
+                  Analysis status
+                </label>
+                <select
+                  id="quality-analysis-filter"
+                  value={analysisFilter}
+                  onChange={(event) => {
+                    setAnalysisFilter(event.target.value as AnalysisStatus | "");
+                    setPage(1);
+                  }}
+                  className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500"
+                >
+                  <option value="">All analysis statuses</option>
+                  <option value="WAITING">Waiting</option>
+                  <option value="IN_PROGRESS">In progress</option>
+                  <option value="COMPLETED">Completed</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500"
+                  htmlFor="quality-coa-filter"
+                >
+                  COA status
+                </label>
+                <select
+                  id="quality-coa-filter"
+                  value={coaFilter}
+                  onChange={(event) => {
+                    setCoaFilter(event.target.value as CoaStatus | "");
+                    setPage(1);
+                  }}
+                  className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500"
+                >
+                  <option value="">All COA statuses</option>
+                  <option value="PENDING">Pending</option>
+                  <option value="APPROVED">Approved</option>
+                  <option value="REJECTED">Rejected</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500"
+                  htmlFor="quality-release-filter"
+                >
+                  Release status
+                </label>
+                <select
+                  id="quality-release-filter"
+                  value={releaseFilter}
+                  onChange={(event) => {
+                    setReleaseFilter(event.target.value as ReleaseStatus | "");
+                    setPage(1);
+                  }}
+                  className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500"
+                >
+                  <option value="">All release statuses</option>
+                  <option value="QUARANTINE">Quarantine</option>
+                  <option value="AVAILABLE">Available</option>
+                  <option value="REJECTED">Rejected</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={clearFilters}
+                disabled={!hasFilters}
+                className="rounded-lg border border-zinc-700 px-4 py-2.5 text-sm text-zinc-300 transition hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Clear filters
+              </button>
             </div>
-
-            <div className="rounded-xl border border-zinc-800 bg-[#111113] p-5">
-              <p className="text-sm text-zinc-500">Pending COA</p>
-              {loading ? (
-                <p className="mt-4 text-3xl font-semibold tracking-tight">...</p>
-              ) : (
-                <p className="mt-4 text-3xl font-semibold tracking-tight text-amber-400">
-                  {pendingCoa ?? 0}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs text-zinc-500" aria-live="polite">
+                  {loading
+                    ? "Updating quality records…"
+                    : `${meta.total} matching lot${meta.total === 1 ? "" : "s"}`}
                 </p>
-              )}
-              <p className="mt-1 text-xs text-zinc-600">
-                Lots with COA status PENDING
-              </p>
+                {exportError && (
+                  <p className="mt-1 text-xs text-red-400" role="alert">
+                    Export failed: {exportError}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={exportQualityCsv}
+                disabled={loading || exporting || meta.total === 0}
+                className="rounded-lg border border-zinc-700 px-4 py-2 text-xs font-medium text-zinc-300 transition hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {exporting ? "Preparing CSV…" : "Export all matching lots"}
+              </button>
             </div>
           </div>
 
@@ -222,7 +615,9 @@ export default function QualityPage() {
               </p>
             ) : materials.length === 0 ? (
               <p className="px-6 py-12 text-center text-sm text-zinc-500">
-                No raw material lots found.
+                {hasFilters
+                  ? "No lots match the current search and filters."
+                  : "No raw material lots found."}
               </p>
             ) : (
               <>
@@ -274,10 +669,15 @@ export default function QualityPage() {
                             />
                           </td>
                           <td className="px-6 py-4">
-                            <StatusBadge
-                              text={formatStatus(material.coaStatus)}
-                              variant={coaVariant(material.coaStatus)}
-                            />
+                            <div className="flex flex-col items-start gap-1.5">
+                              <StatusBadge
+                                text={formatStatus(material.coaStatus)}
+                                variant={coaVariant(material.coaStatus)}
+                              />
+                              <span className={`text-xs ${coaExpiryLabel(material).className}`}>
+                                {coaExpiryLabel(material).text}
+                              </span>
+                            </div>
                           </td>
                           <td className="px-6 py-4">
                             {material.releaseStatus ? (
@@ -324,6 +724,9 @@ export default function QualityPage() {
                           text={formatStatus(material.coaStatus)}
                           variant={coaVariant(material.coaStatus)}
                         />
+                        <span className={`text-xs ${coaExpiryLabel(material).className}`}>
+                          {coaExpiryLabel(material).text}
+                        </span>
                         {material.releaseStatus ? (
                           <StatusBadge
                             text={formatStatus(material.releaseStatus)}

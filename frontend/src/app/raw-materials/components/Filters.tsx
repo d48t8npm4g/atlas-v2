@@ -1,6 +1,7 @@
 "use client";
 
 import { RawMaterialFilters } from "../page";
+import { ReleaseStatus } from "../types";
 
 interface FiltersProps {
   filters: RawMaterialFilters;
@@ -19,6 +20,8 @@ interface FiltersProps {
 function formatStatus(status: string) {
   return status.replace(/_/g, " ");
 }
+
+const RELEASE_STATUSES: ReleaseStatus[] = ["QUARANTINE", "AVAILABLE", "REJECTED"];
 
 export default function Filters({
   filters,
@@ -124,6 +127,24 @@ export default function Filters({
               <option key={status} value={status}>
                 {formatStatus(status)}
               </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Release */}
+        <div className="flex-1">
+          <label className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500">
+            Release Status
+          </label>
+
+          <select
+            value={filters.releaseStatus}
+            onChange={(event) => onFilterChange("releaseStatus", event.target.value)}
+            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-3 text-sm text-white outline-none transition hover:border-zinc-600 focus:border-amber-500"
+          >
+            <option value="">All Release Statuses</option>
+            {RELEASE_STATUSES.map((status) => (
+              <option key={status} value={status}>{formatStatus(status)}</option>
             ))}
           </select>
         </div>

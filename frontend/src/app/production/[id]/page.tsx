@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { API_BASE_URL, apiFetch } from "@/lib/api";
 import { useCurrentUser } from "@/lib/useCurrentUser";
@@ -276,6 +277,17 @@ export default function ProductionBatchDetailPage() {
     }
   }
 
+  function requestCancelBatch() {
+    if (!batch) return;
+    if (
+      window.confirm(
+        `Cancel production batch ${batch.batchNo}? Its status will change to Cancelled.`,
+      )
+    ) {
+      void updateStatus("CANCELLED");
+    }
+  }
+
   function openAddMaterial() {
     setMaterialError(null);
     setMaterialSuccess("");
@@ -298,7 +310,9 @@ export default function ProductionBatchDetailPage() {
     setQuantityUsed("");
   }
 
-  async function addMaterial() {
+  async function addMaterial(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (addingMaterial) return;
     if (!batch) {
       return;
     }
@@ -394,7 +408,7 @@ export default function ProductionBatchDetailPage() {
     }
 
     const confirmed = window.confirm(
-      `${material.rawMaterial.lotNo} lotunu bu production batch'ten kaldırmak istediğinize emin misiniz?`,
+      `Remove lot ${material.rawMaterial.lotNo} from batch ${batch.batchNo}? ${material.quantityUsed} ${material.unit} will be returned to the lot's inventory and recorded as a stock-in movement.`,
     );
 
     if (!confirmed) {
@@ -462,7 +476,9 @@ export default function ProductionBatchDetailPage() {
     setActualQuantity("");
   }
 
-  async function completeBatch() {
+  async function completeBatch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (updatingStatus) return;
     if (!batch) {
       return;
     }
@@ -634,7 +650,7 @@ export default function ProductionBatchDetailPage() {
                 <button
                   type="button"
                   disabled={updatingStatus}
-                  onClick={() => updateStatus("CANCELLED")}
+                  onClick={requestCancelBatch}
                   className="rounded-xl border border-red-500/30 px-4 py-2.5 text-sm font-medium text-red-400 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Cancel
@@ -645,7 +661,7 @@ export default function ProductionBatchDetailPage() {
 
         {/* ERROR */}
         {error && (
-          <div className="mb-6 rounded-xl border border-red-500/20 bg-red-500/5 p-4">
+          <div role="alert" className="mb-6 rounded-xl border border-red-500/20 bg-red-500/5 p-4">
             <p className="text-sm text-red-400">{error}</p>
           </div>
         )}
@@ -664,20 +680,22 @@ export default function ProductionBatchDetailPage() {
               </p>
             </div>
 
-            <div className="max-w-md">
-              <label className="mb-2 block text-sm font-medium text-zinc-300">
+            <form className="max-w-md" onSubmit={completeBatch}>
+              <label htmlFor="actual-quantity" className="mb-2 block text-sm font-medium text-zinc-300">
                 Actual Quantity
               </label>
 
               <div className="flex gap-3">
                 <input
+                  id="actual-quantity"
                   type="number"
-                  min="0"
+                  min="0.0000001"
                   step="any"
                   value={actualQuantity}
                   onChange={(e) =>
                     setActualQuantity(e.target.value)
                   }
+                  required
                   placeholder={
                     batch.plannedQuantity
                       ? String(batch.plannedQuantity)
@@ -700,12 +718,8 @@ export default function ProductionBatchDetailPage() {
 
               <div className="mt-5 flex gap-2">
                 <button
-                  type="button"
-                  onClick={completeBatch}
-                  disabled={
-                    updatingStatus ||
-                    !actualQuantity
-                  }
+                  type="submit"
+                  disabled={updatingStatus}
                   className="rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-black transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {updatingStatus
@@ -722,7 +736,7 @@ export default function ProductionBatchDetailPage() {
                   Cancel
                 </button>
               </div>
-            </div>
+            </form>
           </div>
         )}
 
@@ -832,7 +846,7 @@ export default function ProductionBatchDetailPage() {
               )}
 
               {materialError && (
-                <div className="mb-4 rounded-xl border border-red-500/20 bg-red-500/5 px-4 py-3">
+                <div role="alert" className="mb-4 rounded-xl border border-red-500/20 bg-red-500/5 px-4 py-3">
                   <p className="text-sm text-red-400">
                     {materialError}
                   </p>
@@ -840,26 +854,29 @@ export default function ProductionBatchDetailPage() {
               )}
 
               {materialSuccess && (
-                <div className="mb-4 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-4 py-3">
+                <div role="status" className="mb-4 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-4 py-3">
                   <p className="text-sm text-emerald-400">
                     {materialSuccess}
                   </p>
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_220px_auto]">
+              <form onSubmit={addMaterial}>
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_220px_auto]">
 
                 {/* RAW MATERIAL */}
                 <div>
-                  <label className="mb-2 block text-sm font-medium text-zinc-300">
+                  <label htmlFor="raw-material-select" className="mb-2 block text-sm font-medium text-zinc-300">
                     Raw Material
                   </label>
 
                   <select
+                    id="raw-material-select"
                     value={selectedRawMaterialId}
                     onChange={(e) =>
                       setSelectedRawMaterialId(e.target.value)
                     }
+                    required
                     disabled={
                       addingMaterial ||
                       loadingMaterials
@@ -884,19 +901,21 @@ export default function ProductionBatchDetailPage() {
 
                 {/* QUANTITY */}
                 <div>
-                  <label className="mb-2 block text-sm font-medium text-zinc-300">
+                  <label htmlFor="quantity-used" className="mb-2 block text-sm font-medium text-zinc-300">
                     Quantity Used
                   </label>
 
                   <input
+                    id="quantity-used"
                     type="number"
-                    min="0"
+                    min="0.0000001"
                     step="any"
                     value={quantityUsed}
                     onChange={(e) =>
                       setQuantityUsed(e.target.value)
                     }
                     placeholder="e.g. 20"
+                    required
                     disabled={addingMaterial}
                     className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 text-sm text-white outline-none transition placeholder:text-zinc-600 focus:border-amber-500 disabled:cursor-not-allowed disabled:opacity-50"
                   />
@@ -906,8 +925,7 @@ export default function ProductionBatchDetailPage() {
                 <div className="flex items-end gap-2">
 
                   <button
-                    type="button"
-                    onClick={addMaterial}
+                    type="submit"
                     disabled={
                       addingMaterial ||
                       loadingMaterials ||
@@ -928,6 +946,7 @@ export default function ProductionBatchDetailPage() {
                   </button>
                 </div>
               </div>
+              </form>
 
               {!loadingMaterials &&
                 rawMaterials.length === 0 && (
@@ -961,7 +980,7 @@ export default function ProductionBatchDetailPage() {
 
           {/* MATERIAL TABLE */}
           {batch.materials.length > 0 && (
-            <div className="overflow-x-auto">
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full">
 
                 <thead>
@@ -1006,9 +1025,12 @@ export default function ProductionBatchDetailPage() {
                     >
 
                       <td className="px-6 py-5">
-                        <span className="font-medium text-white">
+                        <Link
+                          href={`/raw-materials/${material.rawMaterial.id}`}
+                          className="font-medium text-amber-300 hover:text-amber-200"
+                        >
                           {material.rawMaterial.lotNo}
-                        </span>
+                        </Link>
                       </td>
 
                       <td className="px-6 py-5">
@@ -1054,6 +1076,7 @@ export default function ProductionBatchDetailPage() {
                           <button
                             type="button"
                             onClick={() => removeMaterial(material.id)}
+                            aria-label={`Remove lot ${material.rawMaterial.lotNo} from this batch`}
                             disabled={removingMaterialId === material.id}
                             className="rounded-lg border border-red-500/30 px-3 py-1.5 text-xs font-medium text-red-400 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
                           >
@@ -1068,6 +1091,68 @@ export default function ProductionBatchDetailPage() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {batch.materials.length > 0 && (
+            <div className="space-y-3 p-4 md:hidden">
+              {batch.materials.map((material) => (
+                <article
+                  key={material.id}
+                  className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <Link
+                        href={`/raw-materials/${material.rawMaterial.id}`}
+                        className="font-mono text-sm font-medium text-amber-300 hover:text-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                      >
+                        {material.rawMaterial.lotNo}
+                      </Link>
+                      <p className="mt-1 truncate text-sm font-medium text-white">
+                        {material.rawMaterial.name}
+                      </p>
+                      <p className="mt-1 truncate text-xs text-zinc-500">
+                        {material.rawMaterial.supplier}
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300">
+                      {material.rawMaterial.releaseStatus}
+                    </span>
+                  </div>
+                  <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-zinc-800 pt-3 text-xs">
+                    <div>
+                      <dt className="text-zinc-500">Used in batch</dt>
+                      <dd className="mt-1 font-medium text-white">
+                        {material.quantityUsed} {material.unit}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-zinc-500">Lot remaining</dt>
+                      <dd className="mt-1 font-medium text-emerald-300">
+                        {material.rawMaterial.remaining} {material.rawMaterial.unit}
+                      </dd>
+                    </div>
+                    <div className="col-span-2">
+                      <dt className="text-zinc-500">Warehouse</dt>
+                      <dd className="mt-1 text-zinc-300">
+                        {material.rawMaterial.warehouse}
+                      </dd>
+                    </div>
+                  </dl>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => removeMaterial(material.id)}
+                      aria-label={`Remove lot ${material.rawMaterial.lotNo} from this batch`}
+                      disabled={removingMaterialId === material.id}
+                      className="mt-4 w-full rounded-lg border border-red-500/30 px-3 py-2.5 text-sm font-medium text-red-300 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                    >
+                      {removingMaterialId === material.id ? "Removing..." : "Remove from batch"}
+                    </button>
+                  )}
+                </article>
+              ))}
             </div>
           )}
         </div>

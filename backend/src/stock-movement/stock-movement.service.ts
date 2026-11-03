@@ -33,6 +33,12 @@ export class StockMovementService {
 
   async findByRawMaterial(
     rawMaterialId: string,
+    page = 1,
+    limit = 25,
+    searchText?: string,
+    typeText?: string,
+    fromDateText?: string,
+    toDateText?: string,
   ) {
     const rawMaterial =
       await this.prisma.rawMaterial.findUnique({
@@ -47,14 +53,111 @@ export class StockMovementService {
       );
     }
 
-    return this.prisma.stockMovement.findMany({
-      where: {
-        rawMaterialId,
+    const safePage = Math.max(Math.trunc(page) || 1, 1);
+    const safeLimit = Math.min(Math.max(Math.trunc(limit) || 25, 1), 100);
+    const validTypes: StockMovementType[] = [
+      "IN",
+      "OUT",
+      "ADJUSTMENT",
+      "RESERVATION",
+      "RELEASE",
+    ];
+    const normalizedType = typeText?.trim().toUpperCase();
+    if (normalizedType && !validTypes.includes(normalizedType as StockMovementType)) {
+      throw new BadRequestException("Invalid stock movement type.");
+    }
+
+    const search = searchText?.trim().slice(0, 100);
+    const parseDateBoundary = (value: string | undefined, endOfDay: boolean) => {
+      if (!value) return undefined;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        throw new BadRequestException("Dates must use YYYY-MM-DD format.");
+      }
+      const [year, month, day] = value.split("-").map(Number);
+      const date = new Date(Date.UTC(year, month - 1, day));
+      if (
+        date.getUTCFullYear() !== year ||
+        date.getUTCMonth() !== month - 1 ||
+        date.getUTCDate() !== day
+      ) {
+        throw new BadRequestException("Invalid stock movement date.");
+      }
+      if (endOfDay) date.setUTCDate(date.getUTCDate() + 1);
+      return date;
+    };
+    const fromDate = parseDateBoundary(fromDateText, false);
+    const toDateExclusive = parseDateBoundary(toDateText, true);
+    if (fromDate && toDateExclusive && fromDate >= toDateExclusive) {
+      throw new BadRequestException("Start date must be on or before end date.");
+    }
+    const parsedQuantity = search ? Number(search) : Number.NaN;
+    const where: Prisma.StockMovementWhereInput = {
+      rawMaterialId,
+      ...(fromDate || toDateExclusive
+        ? {
+            movementDate: {
+              ...(fromDate ? { gte: fromDate } : {}),
+              ...(toDateExclusive ? { lt: toDateExclusive } : {}),
+            },
+          }
+        : {}),
+      ...(normalizedType ? { type: normalizedType as StockMovementType } : {}),
+      ...(search
+        ? {
+            OR: [
+              { referenceNo: { contains: search, mode: "insensitive" } },
+              { reason: { contains: search, mode: "insensitive" } },
+              { notes: { contains: search, mode: "insensitive" } },
+              { unit: { contains: search, mode: "insensitive" } },
+              ...(validTypes.includes(search.toUpperCase() as StockMovementType)
+                ? [{ type: search.toUpperCase() as StockMovementType }]
+                : []),
+              ...(Number.isFinite(parsedQuantity)
+                ? [{ quantity: parsedQuantity }]
+                : []),
+            ],
+          }
+        : {}),
+    };
+    const [total, data, groupedCounts] = await Promise.all([
+      this.prisma.stockMovement.count({ where }),
+      this.prisma.stockMovement.findMany({
+        where,
+        orderBy: [{ movementDate: "desc" }, { id: "desc" }],
+        skip: (safePage - 1) * safeLimit,
+        take: safeLimit,
+      }),
+      this.prisma.stockMovement.groupBy({
+        by: ["type"],
+        where: { rawMaterialId },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const totalPages = Math.ceil(total / safeLimit);
+    const countsByType: Record<StockMovementType, number> = {
+      IN: 0,
+      OUT: 0,
+      ADJUSTMENT: 0,
+      RESERVATION: 0,
+      RELEASE: 0,
+    };
+    for (const group of groupedCounts) {
+      countsByType[group.type] = group._count._all;
+    }
+
+    return {
+      data,
+      countsByType,
+      meta: {
+        page: safePage,
+        limit: safeLimit,
+        total,
+        totalPages,
+        hasNextPage: safePage < totalPages,
+        hasPreviousPage: safePage > 1,
       },
-      orderBy: {
-        movementDate: "desc",
-      },
-    });
+    };
   }
 
   async create(

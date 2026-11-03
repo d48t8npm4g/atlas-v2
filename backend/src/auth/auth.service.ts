@@ -38,6 +38,25 @@ const SAFE_USER_SELECT = {
   createdAt: true,
 } satisfies Prisma.UserSelect;
 
+function parseAuditDate(value: string | undefined, endExclusive = false) {
+  if (!value) return undefined;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new BadRequestException('Audit dates must use YYYY-MM-DD format.');
+  }
+
+  const [year, month, day] = value.split('-').map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    throw new BadRequestException('Invalid audit date.');
+  }
+  if (endExclusive) parsed.setUTCDate(parsed.getUTCDate() + 1);
+  return parsed;
+}
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -171,10 +190,50 @@ export class AuthService {
     });
   }
 
-  async findAuditLogs(page = 1, limit = 25) {
+  async findAuditLogs(
+    page = 1,
+    limit = 25,
+    searchText?: string,
+    fromDateText?: string,
+    toDateText?: string,
+  ) {
     const currentPage = Math.max(Math.trunc(page) || 1, 1);
     const pageSize = Math.min(Math.max(Math.trunc(limit) || 25, 1), 100);
-    const where = {};
+    const search = searchText?.trim().slice(0, 100);
+    const fromDate = parseAuditDate(fromDateText);
+    const toDateExclusive = parseAuditDate(toDateText, true);
+    if (fromDate && toDateExclusive && fromDate >= toDateExclusive) {
+      throw new BadRequestException('Start date must be on or before end date.');
+    }
+    const where: Prisma.AuditLogWhereInput = {
+      ...(fromDate || toDateExclusive
+        ? {
+            createdAt: {
+              ...(fromDate ? { gte: fromDate } : {}),
+              ...(toDateExclusive ? { lt: toDateExclusive } : {}),
+            },
+          }
+        : {}),
+      ...(search
+        ? {
+          OR: [
+            { action: { contains: search, mode: 'insensitive' } },
+            { entityType: { contains: search, mode: 'insensitive' } },
+            { entityId: { contains: search, mode: 'insensitive' } },
+            {
+              actor: {
+                is: {
+                  OR: [
+                    { email: { contains: search, mode: 'insensitive' } },
+                    { name: { contains: search, mode: 'insensitive' } },
+                  ],
+                },
+              },
+            },
+            ],
+          }
+        : {}),
+    };
     const [data, total] = await Promise.all([
       this.prisma.auditLog.findMany({
         where,
@@ -258,14 +317,44 @@ export class AuthService {
     }
 
     try {
-      return await this.prisma.user.update({
-        where: { id: userId },
-        data: {
-          role: dto.role,
-          isActive: dto.isActive,
-          ...(dto.isActive === false ? { authVersion: { increment: 1 } } : {}),
-        },
-        select: SAFE_USER_SELECT,
+      return await this.prisma.$transaction(async (transaction) => {
+        // Serialize role/status changes so two admins cannot concurrently remove
+        // the final active administrator.
+        await transaction.$queryRaw`SELECT pg_advisory_xact_lock(27491, 1)`;
+
+        const target = await transaction.user.findUnique({
+          where: { id: userId },
+          select: { role: true, isActive: true },
+        });
+        if (!target) {
+          throw new NotFoundException('User not found.');
+        }
+
+        const removingAdminAccess =
+          target.role === UserRole.ADMIN &&
+          target.isActive &&
+          (dto.isActive === false ||
+            (dto.role !== undefined && dto.role !== UserRole.ADMIN));
+        if (removingAdminAccess) {
+          const activeAdminCount = await transaction.user.count({
+            where: { role: UserRole.ADMIN, isActive: true },
+          });
+          if (activeAdminCount <= 1) {
+            throw new BadRequestException(
+              'At least one active administrator must remain.',
+            );
+          }
+        }
+
+        return transaction.user.update({
+          where: { id: userId },
+          data: {
+            role: dto.role,
+            isActive: dto.isActive,
+            ...(dto.isActive === false ? { authVersion: { increment: 1 } } : {}),
+          },
+          select: SAFE_USER_SELECT,
+        });
       });
     } catch (error) {
       if (

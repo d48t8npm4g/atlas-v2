@@ -16,6 +16,8 @@ import {
 
 import { PrismaService } from "../prisma/prisma.service.js";
 import { CreateCoaDto } from "./dto/create-coa.dto.js";
+import { UpdateCoaMetadataDto } from "./dto/update-coa-metadata.dto.js";
+import { resolveReleaseStatus } from "./release-status.js";
 
 @Injectable()
 export class CoaService {
@@ -118,6 +120,54 @@ export class CoaService {
         },
       });
 
+      await this.syncRawMaterialStatus(tx, rawMaterialId);
+      return updatedCoa;
+    });
+  }
+
+  async updateMetadata(
+    rawMaterialId: string,
+    coaId: string,
+    dto: UpdateCoaMetadataDto,
+  ) {
+    const existing = await this.findOne(rawMaterialId, coaId);
+    const issueDate =
+      dto.issueDate === undefined
+        ? existing.issueDate
+        : dto.issueDate === null
+          ? null
+          : new Date(dto.issueDate);
+    const expiryDate =
+      dto.expiryDate === undefined
+        ? existing.expiryDate
+        : dto.expiryDate === null
+          ? null
+          : new Date(dto.expiryDate);
+    const issueDateChanged =
+      dto.issueDate !== undefined &&
+      (issueDate?.getTime() ?? null) !== (existing.issueDate?.getTime() ?? null);
+    const expiryDateChanged =
+      dto.expiryDate !== undefined &&
+      (expiryDate?.getTime() ?? null) !== (existing.expiryDate?.getTime() ?? null);
+
+    if (issueDate && expiryDate && expiryDate < issueDate) {
+      throw new BadRequestException(
+        "Expiry date must be the same as or later than the issue date.",
+      );
+    }
+
+    const data: Prisma.CoaDocumentUpdateInput = {};
+    if (dto.documentName != null) data.documentName = dto.documentName.trim();
+    if (dto.documentNo !== undefined) data.documentNo = dto.documentNo?.trim() || null;
+    if (dto.issueDate !== undefined) data.issueDate = issueDate;
+    if (dto.expiryDate !== undefined) data.expiryDate = expiryDate;
+    if (issueDateChanged || expiryDateChanged) data.status = CoaStatus.PENDING;
+
+    return this.prisma.$transaction(async (tx) => {
+      const updatedCoa = await tx.coaDocument.update({
+        where: { id: existing.id },
+        data,
+      });
       await this.syncRawMaterialStatus(tx, rawMaterialId);
       return updatedCoa;
     });
@@ -253,6 +303,7 @@ export class CoaService {
         ],
         select: {
           status: true,
+          expiryDate: true,
         },
       }),
       tx.rawMaterial.findUnique({
@@ -273,6 +324,7 @@ export class CoaService {
     const releaseStatus = this.calculateReleaseStatus(
       coaStatus,
       rawMaterial.analysisStatus,
+      latestCoa?.expiryDate ?? null,
     );
 
     await tx.rawMaterial.update({
@@ -289,19 +341,9 @@ export class CoaService {
   private calculateReleaseStatus(
     coaStatus: CoaStatus,
     analysisStatus: AnalysisStatus,
+    expiryDate: Date | null,
   ): MaterialReleaseStatus {
-    if (coaStatus === CoaStatus.REJECTED) {
-      return MaterialReleaseStatus.REJECTED;
-    }
-
-    if (
-      coaStatus === CoaStatus.APPROVED &&
-      analysisStatus === AnalysisStatus.COMPLETED
-    ) {
-      return MaterialReleaseStatus.AVAILABLE;
-    }
-
-    return MaterialReleaseStatus.QUARANTINE;
+    return resolveReleaseStatus(coaStatus, analysisStatus, expiryDate);
   }
 
   private async ensureRawMaterialExists(

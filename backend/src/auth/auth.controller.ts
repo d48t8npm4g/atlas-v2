@@ -33,10 +33,14 @@ import { ChangePasswordDto } from './dto/change-password.dto.js';
 import { ResetUserPasswordDto } from './dto/reset-user-password.dto.js';
 import { RequestPasswordResetDto } from './dto/request-password-reset.dto.js';
 import { ConfirmPasswordResetDto } from './dto/confirm-password-reset.dto.js';
+import { MailService } from '../mail/mail.service.js';
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly mailService: MailService,
+  ) {}
 
   @Post('login')
   @HttpCode(200)
@@ -55,10 +59,11 @@ export class AuthController {
   async requestPasswordReset(
     @Body() dto: RequestPasswordResetDto,
     @Req() request: Request,
-  ): Promise<{ message: string }> {
+  ): Promise<{ message: string; emailDeliveryConfigured: boolean }> {
     await this.authService.requestPasswordReset(dto.email, request.ip);
     return {
       message: 'If an active account exists for that email, reset instructions will be sent.',
+      emailDeliveryConfigured: this.mailService.isConfigured(),
     };
   }
 
@@ -90,8 +95,11 @@ export class AuthController {
   findAuditLogs(
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(25), ParseIntPipe) limit: number,
+    @Query('search') search?: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
   ) {
-    return this.authService.findAuditLogs(page, limit);
+    return this.authService.findAuditLogs(page, limit, search, fromDate, toDate);
   }
 
   @Post('users')

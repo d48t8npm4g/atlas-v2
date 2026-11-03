@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { API_BASE_URL, apiFetch } from "@/lib/api";
 import { useCurrentUser } from "@/lib/useCurrentUser";
@@ -24,7 +24,9 @@ export default function CreateBatchPage() {
     if (!userLoading && !canWrite) router.replace("/production");
   }, [canWrite, router, userLoading]);
 
-  const handleCreate = async () => {
+  const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (loading) return;
     setError("");
     setSuccess("");
 
@@ -134,45 +136,51 @@ export default function CreateBatchPage() {
         </div>
 
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-6">
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+          <form onSubmit={handleCreate}>
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             <div>
-              <label className="mb-2 block text-sm font-medium text-zinc-300">
+              <label htmlFor="batch-number" className="mb-2 block text-sm font-medium text-zinc-300">
                 Batch No
               </label>
 
               <input
+                id="batch-number"
                 type="text"
                 value={batchNo}
                 onChange={(e) => setBatchNo(e.target.value)}
                 placeholder="e.g. PB-2026-003"
+                required
                 disabled={loading}
                 className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-3 text-sm text-white outline-none transition placeholder:text-zinc-600 focus:border-amber-500 disabled:cursor-not-allowed disabled:opacity-60"
               />
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-medium text-zinc-300">
+              <label htmlFor="product-name" className="mb-2 block text-sm font-medium text-zinc-300">
                 Product Name
               </label>
 
               <input
+                id="product-name"
                 type="text"
                 value={productName}
                 onChange={(e) => setProductName(e.target.value)}
                 placeholder="e.g. Propolis Drops"
+                required
                 disabled={loading}
                 className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-3 text-sm text-white outline-none transition placeholder:text-zinc-600 focus:border-amber-500 disabled:cursor-not-allowed disabled:opacity-60"
               />
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-medium text-zinc-300">
+              <label htmlFor="planned-quantity" className="mb-2 block text-sm font-medium text-zinc-300">
                 Planned Quantity
               </label>
 
               <input
+                id="planned-quantity"
                 type="number"
-                min="0"
+                min="0.0000001"
                 step="any"
                 value={plannedQuantity}
                 onChange={(e) => setPlannedQuantity(e.target.value)}
@@ -183,11 +191,12 @@ export default function CreateBatchPage() {
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-medium text-zinc-300">
+              <label htmlFor="production-unit" className="mb-2 block text-sm font-medium text-zinc-300">
                 Unit
               </label>
 
               <select
+                id="production-unit"
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
                 disabled={loading}
@@ -200,16 +209,16 @@ export default function CreateBatchPage() {
                 <option value="pcs">pcs</option>
               </select>
             </div>
-          </div>
+            </div>
 
           {error && (
-            <div className="mt-6 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+            <div role="alert" className="mt-6 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
               {error}
             </div>
           )}
 
           {success && (
-            <div className="mt-6 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-400">
+            <div role="status" className="mt-6 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-400">
               {success}
             </div>
           )}
@@ -225,14 +234,14 @@ export default function CreateBatchPage() {
             </button>
 
             <button
-              type="button"
-              onClick={handleCreate}
+              type="submit"
               disabled={loading}
               className="rounded-xl bg-amber-500 px-5 py-3 text-sm font-semibold text-black transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {loading ? "Creating..." : "Create Batch"}
             </button>
           </div>
+          </form>
         </div>
       </div>
     </div>

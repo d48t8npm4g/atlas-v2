@@ -4,13 +4,17 @@ import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 
-import { getRawMaterial } from "../services/rawMaterialService";
+import {
+  getRawMaterial,
+  getRawMaterialTraceability,
+} from "../services/rawMaterialService";
 import {
   CoaDocument,
   createCoa,
   deleteCoa,
   getCoas,
   uploadCoaFile,
+  updateCoa,
   updateCoaStatus,
 } from "../services/coaService";
 import {
@@ -23,9 +27,32 @@ import {
   updateAnalysis,
   updateAnalysisStatus,
 } from "../services/analysisService";
-import { RawMaterial } from "../types";
+import { RawMaterial, RawMaterialProductionUsage } from "../types";
 import { useCurrentUser } from "@/lib/useCurrentUser";
 import { API_BASE_URL } from "@/lib/api";
+
+const MAX_COA_FILE_SIZE = 10 * 1024 * 1024;
+const ALLOWED_COA_FILE_TYPES = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+]);
+
+function validateCoaFile(file: File) {
+  if (file.size > MAX_COA_FILE_SIZE) {
+    return "The selected file exceeds the 10 MB limit.";
+  }
+  if (!ALLOWED_COA_FILE_TYPES.has(file.type)) {
+    return "Choose a PDF, PNG, or JPEG file.";
+  }
+  return "";
+}
+
+function formatFileSize(bytes: number) {
+  return bytes < 1024 * 1024
+    ? `${Math.max(1, Math.round(bytes / 1024))} KB`
+    : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 function coaVariant(status: string) {
   switch (status) {
@@ -109,6 +136,25 @@ function formatDate(date: string | null) {
   });
 }
 
+function safeExternalFileUrl(fileUrl: string | null): string | null {
+  if (!fileUrl) return null;
+
+  try {
+    const url = new URL(fileUrl);
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password
+    ) {
+      return null;
+    }
+
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 function stockStatus(remaining: number) {
   if (remaining <= 20) {
     return {
@@ -163,6 +209,7 @@ function CoaCard({
   coa,
   actionLoading,
   onStatusChange,
+  onEdit,
   onDelete,
   canWrite,
   isAdmin,
@@ -174,6 +221,7 @@ function CoaCard({
   onStatusChange: (
     status: "PENDING" | "APPROVED" | "REJECTED",
   ) => void;
+  onEdit: () => void;
   onDelete: () => void;
   canWrite: boolean;
   isAdmin: boolean;
@@ -181,6 +229,9 @@ function CoaCard({
   onUploadFile: (file: File) => void;
 }) {
   const expiryNotice = coaExpiryNotice(coa.expiryDate);
+  const documentHref = coa.fileUrl?.startsWith("local:")
+    ? `${API_BASE_URL}/raw-materials/${rawMaterialId}/coa/${coa.id}/file`
+    : safeExternalFileUrl(coa.fileUrl);
 
   return (
     <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-5">
@@ -208,8 +259,20 @@ function CoaCard({
             {formatStatus(coa.status)}
           </span>
 
+          {canWrite && (
+            <button
+              type="button"
+              disabled={actionLoading}
+              onClick={onEdit}
+              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-amber-500 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Edit details
+            </button>
+          )}
+
           {isAdmin && <select
             value={coa.status}
+            aria-label={`COA status for ${coa.documentNo || coa.documentName}`}
             disabled={actionLoading}
             onChange={(event) =>
               onStatusChange(
@@ -230,6 +293,7 @@ function CoaCard({
             type="button"
             disabled={actionLoading}
             onClick={onDelete}
+            aria-label={`Delete COA document ${coa.documentName}`}
             className="rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-1.5 text-xs font-medium text-red-400 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {actionLoading ? "Working..." : "Delete"}
@@ -279,20 +343,19 @@ function CoaCard({
           </p>
         </div>
 
-        {coa.fileUrl ? (
+        {documentHref ? (
           <a
-            href={coa.fileUrl.startsWith("local:")
-              ? `${API_BASE_URL}/raw-materials/${rawMaterialId}/coa/${coa.id}/file`
-              : coa.fileUrl}
+            href={documentHref}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
+            aria-label={`Download COA document ${coa.documentName}`}
             className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 transition hover:border-zinc-500 hover:text-white"
           >
             Download Document
           </a>
         ) : (
           <span className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-zinc-600">
-            No File
+            {coa.fileUrl ? "Invalid File Link" : "No File"}
           </span>
         )}
         {canWrite && (
@@ -362,6 +425,7 @@ function AnalysisCard({
 
           {canWrite && <select
             value={analysis.status}
+            aria-label={`Analysis status for ${analysis.analysisNo || "laboratory analysis"}`}
             disabled={actionLoading}
             onChange={(event) =>
               onStatusChange(event.target.value as AnalysisStatus)
@@ -386,6 +450,7 @@ function AnalysisCard({
             type="button"
             disabled={actionLoading}
             onClick={onDelete}
+            aria-label={`Delete analysis ${analysis.analysisNo || "laboratory analysis"}`}
             className="rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-1.5 text-xs font-medium text-red-400 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {actionLoading ? "Working..." : "Delete"}
@@ -475,6 +540,10 @@ export default function RawMaterialDetailPage() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [productionUsages, setProductionUsages] =
+    useState<RawMaterialProductionUsage[]>([]);
+  const [traceabilityLoading, setTraceabilityLoading] = useState(true);
+  const [traceabilityError, setTraceabilityError] = useState("");
 
   const [coas, setCoas] = useState<CoaDocument[]>([]);
   const [coaLoading, setCoaLoading] = useState(true);
@@ -482,6 +551,7 @@ export default function RawMaterialDetailPage() {
   const [coaUploadError, setCoaUploadError] = useState("");
 
   const [showCoaForm, setShowCoaForm] = useState(false);
+  const [coaEditingId, setCoaEditingId] = useState<string | null>(null);
   const [coaSubmitting, setCoaSubmitting] = useState(false);
   const [coaActionId, setCoaActionId] = useState<string | null>(null);
   const [coaFormError, setCoaFormError] = useState("");
@@ -572,6 +642,27 @@ export default function RawMaterialDetailPage() {
       }
     }
 
+    async function loadProductionUsages() {
+      setTraceabilityLoading(true);
+      setTraceabilityError("");
+
+      try {
+        const result = await getRawMaterialTraceability(id);
+        if (!active) return;
+        setProductionUsages(result);
+      } catch (err) {
+        if (!active) return;
+        setProductionUsages([]);
+        setTraceabilityError(
+          err instanceof Error
+            ? err.message
+            : "Production traceability could not be loaded.",
+        );
+      } finally {
+        if (active) setTraceabilityLoading(false);
+      }
+    }
+
     async function loadCoas() {
       setCoaLoading(true);
       setCoaError("");
@@ -615,6 +706,7 @@ export default function RawMaterialDetailPage() {
     loadMaterial();
     loadCoas();
     loadAnalyses();
+    loadProductionUsages();
 
     return () => {
       active = false;
@@ -629,8 +721,12 @@ export default function RawMaterialDetailPage() {
       return;
     }
 
-    if (!coaForm.documentName.trim() || !coaForm.documentNo.trim()) {
-      setCoaFormError("Document name and document number are required.");
+    if (!coaForm.documentName.trim() || (!coaEditingId && !coaForm.documentNo.trim())) {
+      setCoaFormError(
+        coaEditingId
+          ? "Document name is required."
+          : "Document name and document number are required.",
+      );
       return;
     }
 
@@ -638,26 +734,38 @@ export default function RawMaterialDetailPage() {
       setCoaSubmitting(true);
       setCoaFormError("");
 
-      const created = await createCoa(id, {
-        documentName: coaForm.documentName.trim(),
-        documentNo: coaForm.documentNo.trim(),
-        issueDate: coaForm.issueDate || null,
-        expiryDate: coaForm.expiryDate || null,
-        fileUrl: coaForm.fileUrl.trim() || null,
-      });
+      if (coaEditingId) {
+        const updated = await updateCoa(id, coaEditingId, {
+          documentName: coaForm.documentName.trim(),
+          documentNo: coaForm.documentNo.trim() || null,
+          issueDate: coaForm.issueDate || null,
+          expiryDate: coaForm.expiryDate || null,
+        });
+        setCoas((current) => current.map((coa) => coa.id === updated.id ? updated : coa));
+        setMaterial(await getRawMaterial(id));
+      } else {
+        const created = await createCoa(id, {
+          documentName: coaForm.documentName.trim(),
+          documentNo: coaForm.documentNo.trim(),
+          issueDate: coaForm.issueDate || null,
+          expiryDate: coaForm.expiryDate || null,
+          fileUrl: coaForm.fileUrl.trim() || null,
+        });
 
-      setCoas((current) => [created, ...current]);
+        setCoas((current) => [created, ...current]);
+        setMaterial(await getRawMaterial(id));
 
-      if (coaFile) {
-        try {
-          const uploaded = await uploadCoaFile(id, created.id, coaFile);
-          setCoas((current) => current.map((coa) => coa.id === uploaded.id ? uploaded : coa));
-          setCoaUploadError("");
-        } catch (uploadError) {
-          const message = uploadError instanceof Error
-            ? uploadError.message
-            : "Attachment upload failed.";
-          setCoaUploadError(`COA was saved, but its file was not uploaded: ${message}`);
+        if (coaFile) {
+          try {
+            const uploaded = await uploadCoaFile(id, created.id, coaFile);
+            setCoas((current) => current.map((coa) => coa.id === uploaded.id ? uploaded : coa));
+            setCoaUploadError("");
+          } catch (uploadError) {
+            const message = uploadError instanceof Error
+              ? uploadError.message
+              : "Attachment upload failed.";
+            setCoaUploadError(`COA was saved, but its file was not uploaded: ${message}`);
+          }
         }
       }
 
@@ -670,19 +778,45 @@ export default function RawMaterialDetailPage() {
       });
       setCoaFile(null);
       setCoaFileError("");
+      setCoaEditingId(null);
 
       setShowCoaForm(false);
     } catch (err) {
       console.error("Failed to create COA:", err);
       setCoaFormError(
-        err instanceof Error ? err.message : "COA could not be created.",
+        err instanceof Error
+          ? err.message
+          : coaEditingId
+            ? "COA details could not be updated."
+            : "COA could not be created.",
       );
     } finally {
       setCoaSubmitting(false);
     }
   }
 
+  function handleEditCoa(coa: CoaDocument) {
+    setCoaForm({
+      documentName: coa.documentName,
+      documentNo: coa.documentNo ?? "",
+      issueDate: coa.issueDate?.slice(0, 10) ?? "",
+      expiryDate: coa.expiryDate?.slice(0, 10) ?? "",
+      fileUrl: "",
+    });
+    setCoaFile(null);
+    setCoaFileError("");
+    setCoaFormError("");
+    setCoaEditingId(coa.id);
+    setShowCoaForm(true);
+  }
+
   async function handleUploadCoaFile(coaId: string, file: File) {
+    const validationError = validateCoaFile(file);
+    if (validationError) {
+      setCoaUploadError(validationError);
+      return;
+    }
+
     setCoaActionId(coaId);
     setCoaUploadError("");
     try {
@@ -708,6 +842,7 @@ export default function RawMaterialDetailPage() {
       setCoas((current) =>
         current.map((coa) => (coa.id === coaId ? updated : coa)),
       );
+      setMaterial(await getRawMaterial(id));
     } catch (err) {
       console.error("Failed to update COA status:", err);
       setCoaError(
@@ -721,8 +856,10 @@ export default function RawMaterialDetailPage() {
   }
 
   async function handleDeleteCoa(coaId: string) {
+    const coa = coas.find((item) => item.id === coaId);
+    if (!coa) return;
     const confirmed = window.confirm(
-      "Are you sure you want to delete this COA document?",
+      `Delete COA "${coa.documentName}"${coa.documentNo ? ` (${coa.documentNo})` : ""} from lot ${material?.lotNo ?? ""}? This deletes its Atlas record and any file stored in Atlas.`,
     );
 
     if (!confirmed) return;
@@ -733,6 +870,7 @@ export default function RawMaterialDetailPage() {
       await deleteCoa(id, coaId);
 
       setCoas((current) => current.filter((coa) => coa.id !== coaId));
+      setMaterial(await getRawMaterial(id));
     } catch (err) {
       console.error("Failed to delete COA:", err);
       setCoaError(
@@ -885,8 +1023,10 @@ export default function RawMaterialDetailPage() {
   }
 
   async function handleDeleteAnalysis(analysisId: string) {
+    const analysis = analyses.find((item) => item.id === analysisId);
+    if (!analysis) return;
     const confirmed = window.confirm(
-      "Are you sure you want to delete this laboratory analysis?",
+      `Delete analysis ${analysis.analysisNo || "Laboratory Analysis"} from lot ${material?.lotNo ?? ""}? Its saved results and summary will be removed.`,
     );
 
     if (!confirmed) return;
@@ -1175,8 +1315,21 @@ export default function RawMaterialDetailPage() {
               {canWrite && <button
                 type="button"
                 onClick={() => {
-                  setShowCoaForm((current) => !current);
+                  const nextOpen = !showCoaForm;
+                  setShowCoaForm(nextOpen);
+                  setCoaEditingId(null);
+                  setCoaFile(null);
                   setCoaFormError("");
+                  setCoaFileError("");
+                  if (nextOpen) {
+                    setCoaForm({
+                      documentName: "",
+                      documentNo: "",
+                      issueDate: "",
+                      expiryDate: "",
+                      fileUrl: "",
+                    });
+                  }
                 }}
                 className="rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-black transition hover:bg-amber-400"
               >
@@ -1192,10 +1345,12 @@ export default function RawMaterialDetailPage() {
             >
               <div className="mb-5">
                 <h3 className="text-sm font-semibold text-zinc-100">
-                  Add Certificate of Analysis
+                  {coaEditingId ? "Edit Certificate of Analysis" : "Add Certificate of Analysis"}
                 </h3>
                 <p className="mt-1 text-xs text-zinc-600">
-                  Register the COA information for this raw material lot.
+                  {coaEditingId
+                    ? "Correct the document details and dates. Changing an issue or expiry date sends the COA back for approval; its attachment is kept."
+                    : "Register the COA information for this raw material lot."}
                 </p>
               </div>
 
@@ -1226,7 +1381,7 @@ export default function RawMaterialDetailPage() {
 
                 <label className="block">
                   <span className="mb-2 block text-xs font-medium text-zinc-500">
-                    Document No *
+                    Document No{coaEditingId ? "" : " *"}
                   </span>
                   <input
                     value={coaForm.documentNo}
@@ -1237,7 +1392,7 @@ export default function RawMaterialDetailPage() {
                       }))
                     }
                     placeholder="e.g. COA-2026-001"
-                    required
+                    required={!coaEditingId}
                     className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 font-mono text-sm text-zinc-200 outline-none transition placeholder:text-zinc-700 focus:border-amber-500"
                   />
                 </label>
@@ -1276,7 +1431,7 @@ export default function RawMaterialDetailPage() {
                   />
                 </label>
 
-                <label className="block md:col-span-2">
+                {!coaEditingId && <label className="block md:col-span-2">
                   <span className="mb-2 block text-xs font-medium text-zinc-500">
                     File URL
                   </span>
@@ -1292,9 +1447,9 @@ export default function RawMaterialDetailPage() {
                     placeholder="https://..."
                     className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-zinc-200 outline-none transition placeholder:text-zinc-700 focus:border-amber-500"
                   />
-                </label>
+                </label>}
 
-                <label className="block md:col-span-2">
+                {!coaEditingId && <label className="block md:col-span-2">
                   <span className="mb-2 block text-xs font-medium text-zinc-500">
                     Upload file (PDF, PNG, or JPEG; max 10 MB)
                   </span>
@@ -1304,10 +1459,12 @@ export default function RawMaterialDetailPage() {
                     disabled={coaSubmitting}
                     onChange={(event) => {
                       const selectedFile = event.currentTarget.files?.[0] ?? null;
-                      if (selectedFile && selectedFile.size > 10 * 1024 * 1024) {
-                        setCoaFileError("The selected file exceeds the 10 MB limit.");
-                        setCoaFormError("The selected file exceeds the 10 MB limit.");
+                      const validationError = selectedFile ? validateCoaFile(selectedFile) : "";
+                      if (validationError) {
+                        setCoaFileError(validationError);
+                        setCoaFormError(validationError);
                         setCoaFile(null);
+                        event.currentTarget.value = "";
                       } else {
                         setCoaFileError("");
                         setCoaFormError("");
@@ -1317,9 +1474,11 @@ export default function RawMaterialDetailPage() {
                     type="file"
                   />
                   {coaFile && (
-                    <span className="mt-2 block text-xs text-zinc-500">{coaFile.name}</span>
+                    <span className="mt-2 block break-all text-xs text-zinc-500">
+                      {coaFile.name} · {formatFileSize(coaFile.size)}
+                    </span>
                   )}
-                </label>
+                </label>}
               </div>
 
               <div className="mt-5 flex justify-end">
@@ -1328,7 +1487,7 @@ export default function RawMaterialDetailPage() {
                   disabled={coaSubmitting}
                   className="rounded-xl bg-amber-500 px-5 py-2.5 text-sm font-semibold text-black transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {coaSubmitting ? "Saving..." : "Save COA"}
+                  {coaSubmitting ? "Saving..." : coaEditingId ? "Save changes" : "Save COA"}
                 </button>
               </div>
             </form>
@@ -1387,6 +1546,7 @@ export default function RawMaterialDetailPage() {
                   canWrite={canWrite}
                   isAdmin={isAdmin}
                   rawMaterialId={id}
+                  onEdit={() => handleEditCoa(coa)}
                   onUploadFile={(file) => handleUploadCoaFile(coa.id, file)}
                   onStatusChange={(status) =>
                     handleCoaStatusChange(coa.id, status)
@@ -1746,13 +1906,38 @@ export default function RawMaterialDetailPage() {
               Traceability
             </h3>
 
-            <p className="mt-2 text-xs leading-5 text-zinc-600">
-              Follow this lot through the production process.
-            </p>
-
-            <div className="mt-4 text-[10px] font-medium uppercase tracking-wider text-zinc-700">
-              Coming next
-            </div>
+            {traceabilityLoading ? (
+              <p className="mt-3 text-xs text-zinc-500">Loading production history…</p>
+            ) : traceabilityError ? (
+              <p className="mt-3 text-xs text-red-400">{traceabilityError}</p>
+            ) : productionUsages.length === 0 ? (
+              <p className="mt-3 text-xs leading-5 text-zinc-500">
+                This lot has not been used in a production batch.
+              </p>
+            ) : (
+              <ul className="mt-3 space-y-2">
+                {productionUsages.map((usage) => (
+                  <li key={usage.id}>
+                    <Link
+                      href={`/production/${usage.productionBatch.id}`}
+                      className="flex items-start justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 transition hover:border-blue-500/40"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-xs font-medium text-blue-300">
+                          {usage.productionBatch.batchNo}
+                        </span>
+                        <span className="mt-1 block truncate text-xs text-zinc-500">
+                          {usage.productionBatch.productName} · {usage.productionBatch.status.replaceAll("_", " ")}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-right text-xs text-zinc-400">
+                        {usage.quantityUsed} {usage.unit}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </section>
       </div>
