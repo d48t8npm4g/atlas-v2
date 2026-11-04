@@ -172,14 +172,30 @@ export class StockMovementService {
       movementDate?: Date;
     },
   ) {
-    if (!Number.isFinite(data.quantity) || data.quantity <= 0) {
+    if (
+      !Number.isFinite(data.quantity) ||
+      data.quantity < 0 ||
+      (data.type !== "ADJUSTMENT" && data.quantity === 0)
+    ) {
       throw new BadRequestException(
-        "Quantity must be greater than zero.",
+        data.type === "ADJUSTMENT"
+          ? "Adjustment target cannot be negative."
+          : "Quantity must be greater than zero.",
       );
+    }
+
+    const unit = data.unit.trim();
+    const reason = data.reason?.trim();
+    if (!unit) {
+      throw new BadRequestException("Choose a unit.");
+    }
+    if (!reason) {
+      throw new BadRequestException("Provide a reason for the stock movement.");
     }
 
     return this.prisma.$transaction(
       async (tx) => {
+        await this.lockRawMaterial(tx, rawMaterialId);
         const rawMaterial =
           await tx.rawMaterial.findFirst({
             where: {
@@ -194,9 +210,9 @@ export class StockMovementService {
           );
         }
 
-        if (data.unit !== rawMaterial.unit) {
+        if (unit !== rawMaterial.unit) {
           throw new BadRequestException(
-            `Unit mismatch. Raw material unit is ${rawMaterial.unit}, but ${data.unit} was provided.`,
+            `Unit mismatch. Raw material unit is ${rawMaterial.unit}, but ${unit} was provided.`,
           );
         }
 
@@ -290,17 +306,24 @@ export class StockMovementService {
           );
         }
 
+        const newQuantity =
+          rawMaterial.quantity + (data.type === "IN" ? data.quantity : 0);
+        const balanceNote =
+          `Stock balance: total ${rawMaterial.quantity} ${unit}, available ${rawMaterial.remaining} ${unit}, reserved ${rawMaterial.reserved} ${unit} -> ` +
+          `total ${newQuantity} ${unit}, available ${newRemaining} ${unit}, reserved ${newReserved} ${unit}.`;
+        const notes = [data.notes?.trim(), balanceNote].filter(Boolean).join("\n");
+
         const movement =
           await tx.stockMovement.create({
             data: {
               rawMaterialId,
               type: data.type,
               quantity: data.quantity,
-              unit: data.unit,
+              unit,
               referenceNo:
-                data.referenceNo,
-              reason: data.reason,
-              notes: data.notes,
+                data.referenceNo?.trim() || undefined,
+              reason,
+              notes,
               movementDate:
                 data.movementDate ??
                 new Date(),
@@ -313,7 +336,7 @@ export class StockMovementService {
               id: rawMaterialId,
               archivedAt: null,
               releaseStatus: "AVAILABLE",
-              unit: data.unit,
+              unit,
               remaining: rawMaterial.remaining,
               reserved: rawMaterial.reserved,
             },
@@ -334,7 +357,7 @@ export class StockMovementService {
             where: {
               id: rawMaterialId,
               archivedAt: null,
-              unit: data.unit,
+              unit,
             },
             data: {
               quantity: {
@@ -356,7 +379,7 @@ export class StockMovementService {
             where: {
               id: rawMaterialId,
               archivedAt: null,
-              unit: data.unit,
+              unit,
               remaining: rawMaterial.remaining,
               reserved: rawMaterial.reserved,
             },
@@ -378,7 +401,7 @@ export class StockMovementService {
             where: {
               id: rawMaterialId,
               archivedAt: null,
-              unit: data.unit,
+              unit,
               remaining: rawMaterial.remaining,
               reserved: rawMaterial.reserved,
               ...(data.type === "RESERVATION"
@@ -401,6 +424,21 @@ export class StockMovementService {
         return movement;
       },
     );
+  }
+
+  private async lockRawMaterial(
+    tx: Prisma.TransactionClient,
+    rawMaterialId: string,
+  ): Promise<void> {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id"
+      FROM "RawMaterial"
+      WHERE "id" = ${rawMaterialId} AND "archivedAt" IS NULL
+      FOR UPDATE
+    `;
+    if (rows.length === 0) {
+      throw new NotFoundException("Raw material not found.");
+    }
   }
 
   private async ensureCoaCurrent(

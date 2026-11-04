@@ -20,6 +20,15 @@ export interface StockMovement {
   createdAt: string;
 }
 
+export interface CreateStockMovementData {
+  type: StockMovementType;
+  quantity: number;
+  unit: string;
+  referenceNo?: string;
+  reason: string;
+  notes?: string;
+}
+
 export interface RecentStockMovement extends StockMovement {
   rawMaterial: {
     id: string;
@@ -41,6 +50,41 @@ export interface StockMovementsResponse {
   data: StockMovement[];
   countsByType: Record<StockMovementType, number>;
   meta: StockMovementsMeta;
+}
+
+async function handleResponse<T>(response: Response, operation: string): Promise<T> {
+  if (!response.ok) {
+    const text = await response.text();
+    let message = text;
+    try {
+      const errorData = JSON.parse(text);
+      if (Array.isArray(errorData?.message)) {
+        message = errorData.message.join(", ");
+      } else if (errorData?.message) {
+        message = errorData.message;
+      }
+    } catch {
+      // Use the response text when the server did not return JSON.
+    }
+    throw new Error(`${operation} failed. HTTP ${response.status}: ${message}`);
+  }
+
+  return response.json() as Promise<T>;
+}
+
+export async function createStockMovement(
+  rawMaterialId: string,
+  data: CreateStockMovementData,
+): Promise<StockMovement> {
+  const response = await apiFetch(
+    `${API_BASE_URL}/raw-materials/${rawMaterialId}/stock-movements`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<StockMovement>(response, "Record stock movement");
 }
 
 export async function getRecentStockMovements(

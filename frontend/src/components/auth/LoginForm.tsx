@@ -7,6 +7,7 @@ import { API_BASE_URL, apiFetch } from "@/lib/api";
 
 type ApiError = {
   message?: string | string[];
+  retryAfterSeconds?: number;
 };
 
 type BackendStatus = "checking" | "connected" | "unavailable";
@@ -23,14 +24,45 @@ function getErrorMessage(payload: ApiError): string {
   return payload.message ?? "Giriş yapılamadı. Bilgilerinizi kontrol edin.";
 }
 
+function getSafeReturnTo(requestedRoute: string | null): string {
+  if (
+    !requestedRoute ||
+    !requestedRoute.startsWith("/") ||
+    requestedRoute.startsWith("//") ||
+    requestedRoute.includes("\\") ||
+    /[\u0000-\u001f\u007f]/.test(requestedRoute)
+  ) {
+    return "/dashboard";
+  }
+
+  try {
+    const destination = new URL(requestedRoute, window.location.origin);
+    if (destination.origin !== window.location.origin) return "/dashboard";
+    return `${destination.pathname}${destination.search}${destination.hash}`;
+  } catch {
+    return "/dashboard";
+  }
+}
+
 export default function LoginForm() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [retryAfterSeconds, setRetryAfterSeconds] = useState(0);
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
   const [healthCheckAttempt, setHealthCheckAttempt] = useState(0);
+
+  useEffect(() => {
+    if (retryAfterSeconds <= 0) return;
+
+    const countdown = window.setInterval(() => {
+      setRetryAfterSeconds((remaining) => Math.max(0, remaining - 1));
+    }, 1000);
+
+    return () => window.clearInterval(countdown);
+  }, [retryAfterSeconds]);
 
   useEffect(() => {
     const currentUrl = new URL(window.location.href);
@@ -101,6 +133,15 @@ export default function LoginForm() {
 
       if (!response.ok) {
         const payload = (await response.json().catch(() => ({}))) as ApiError;
+        if (
+          response.status === 429 &&
+          typeof payload.retryAfterSeconds === "number" &&
+          Number.isFinite(payload.retryAfterSeconds)
+        ) {
+          setRetryAfterSeconds(Math.max(1, Math.ceil(payload.retryAfterSeconds)));
+          setError("Çok fazla giriş denemesi. Güvenlik için giriş geçici olarak kilitlendi.");
+          return;
+        }
         setError(getErrorMessage(payload));
         return;
       }
@@ -117,14 +158,7 @@ export default function LoginForm() {
       const requestedRoute = new URLSearchParams(window.location.search).get(
         "returnTo",
       );
-      const safeRequestedRoute =
-        requestedRoute?.startsWith("/") &&
-        !requestedRoute.startsWith("//") &&
-        requestedRoute !== "/"
-          ? requestedRoute
-          : "/dashboard";
-
-      router.replace(safeRequestedRoute);
+      router.replace(getSafeReturnTo(requestedRoute));
     } catch {
       setError(
         "Sunucuya ulaşılamadı. Backend servisinin çalıştığını kontrol edin.",
@@ -161,7 +195,7 @@ export default function LoginForm() {
                   ? "bg-emerald-400"
                   : backendStatus === "unavailable"
                     ? "bg-red-400"
-                    : "animate-pulse bg-amber-400"
+                    : "motion-safe:animate-pulse bg-amber-400"
               }`}
             />
             {backendStatus === "connected"
@@ -249,10 +283,14 @@ export default function LoginForm() {
 
           <button
             className="mt-2 w-full rounded-2xl bg-blue-600 py-4 text-lg font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
-            disabled={isSubmitting}
+            disabled={isSubmitting || retryAfterSeconds > 0}
             type="submit"
           >
-            {isSubmitting ? "Signing in…" : "Sign In"}
+            {isSubmitting
+              ? "Signing in…"
+              : retryAfterSeconds > 0
+                ? `Try again in ${Math.floor(retryAfterSeconds / 60)}:${String(retryAfterSeconds % 60).padStart(2, "0")}`
+                : "Sign In"}
           </button>
         </form>
       </section>

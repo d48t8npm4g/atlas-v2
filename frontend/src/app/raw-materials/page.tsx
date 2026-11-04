@@ -42,6 +42,7 @@ export default function RawMaterialsPage() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [loadVersion, setLoadVersion] = useState(0);
 
   const [filters, setFilters] =
     useState<RawMaterialFilters>({
@@ -64,6 +65,7 @@ export default function RawMaterialsPage() {
     analysisStatuses: [],
   });
   const [filterOptionsError, setFilterOptionsError] = useState("");
+  const [filterOptionsLoadVersion, setFilterOptionsLoadVersion] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
 
@@ -83,7 +85,7 @@ export default function RawMaterialsPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [filterOptionsLoadVersion]);
 
   /*
    * Search debounce
@@ -164,6 +166,7 @@ export default function RawMaterialsPage() {
     filters,
     page,
     limit,
+    loadVersion,
   ]);
 
   /*
@@ -376,9 +379,20 @@ export default function RawMaterialsPage() {
           hasActiveFilters={hasActiveFilters}
         />
         {filterOptionsError && (
-          <p className="mb-4 text-xs text-amber-400" role="status">
-            {filterOptionsError}
-          </p>
+          <div className="mb-4 flex flex-wrap items-center gap-3 text-xs text-amber-400" role="status">
+            <span>{filterOptionsError}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setFilterOptionsError("");
+                setFilterOptionsLoadVersion((current) => current + 1);
+              }}
+              aria-label="Retry loading inventory filter options"
+              className="rounded-md border border-amber-500/40 px-3 py-1.5 font-medium text-amber-300 transition hover:border-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+            >
+              Try again
+            </button>
+          </div>
         )}
 
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -400,12 +414,26 @@ export default function RawMaterialsPage() {
           materials={materials}
           loading={loading}
           error={error}
+          onRetry={() => {
+            setError("");
+            setLoading(true);
+            setLoadVersion((current) => current + 1);
+          }}
           canWrite={canWrite}
           isAdmin={isAdmin}
           onArchived={(id) => {
-            setMaterials((current) =>
-              current.filter((material) => material.id !== id),
+            const remainingMaterials = materials.filter(
+              (material) => material.id !== id,
             );
+
+            if (remainingMaterials.length === 0 && page > 1) {
+              setError("");
+              setLoading(true);
+              setPage((current) => Math.max(current - 1, 1));
+              return;
+            }
+
+            setMaterials(remainingMaterials);
 
             setMeta((current) => ({
               ...current,
@@ -416,7 +444,10 @@ export default function RawMaterialsPage() {
 
         {/* Pagination */}
         {!loading && !error && meta.total > 0 && (
-          <div className="mt-4 rounded-2xl border border-zinc-800 bg-zinc-900/70 px-5 py-4">
+          <nav
+            aria-label="Raw material inventory pages"
+            className="mt-4 rounded-2xl border border-zinc-800 bg-zinc-900/70 px-5 py-4"
+          >
             <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
               {/* Left */}
               <div className="flex items-center gap-4">
@@ -498,6 +529,8 @@ export default function RawMaterialsPage() {
                           <button
                             key={item}
                             type="button"
+                            aria-label={`Page ${item}${active ? ", current page" : ""}`}
+                            aria-current={active ? "page" : undefined}
                             onClick={() =>
                               goToPage(item)
                             }
@@ -526,7 +559,7 @@ export default function RawMaterialsPage() {
                 </div>
               )}
             </div>
-          </div>
+          </nav>
         )}
       </div>
     </div>

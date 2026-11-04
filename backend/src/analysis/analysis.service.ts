@@ -5,7 +5,6 @@ import {
 
 import {
   AnalysisStatus,
-  CoaStatus,
   Prisma,
 } from "../generated/prisma/client.js";
 
@@ -60,6 +59,7 @@ export class AnalysisService {
     await this.ensureRawMaterialExists(rawMaterialId);
 
     return this.prisma.$transaction(async (tx) => {
+      await this.lockRawMaterial(tx, rawMaterialId);
       const analysis = await tx.labAnalysis.create({
         data: {
           rawMaterialId,
@@ -87,43 +87,43 @@ export class AnalysisService {
   ) {
     await this.findOne(rawMaterialId, analysisId);
 
-    return this.prisma.labAnalysis.update({
-      where: {
-        id: analysisId,
-      },
-      data: {
-        analysisNo:
-          dto.analysisNo !== undefined
-            ? dto.analysisNo || null
-            : undefined,
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockRawMaterial(tx, rawMaterialId);
+      const current = await tx.labAnalysis.findFirst({
+        where: { id: analysisId, rawMaterialId },
+      });
+      if (!current) {
+        throw new NotFoundException("Analysis not found");
+      }
 
-        laboratory:
-          dto.laboratory !== undefined
-            ? dto.laboratory || null
-            : undefined,
-
-        analyst:
-          dto.analyst !== undefined
-            ? dto.analyst || null
-            : undefined,
-
-        analysisDate:
-          dto.analysisDate !== undefined
-            ? dto.analysisDate
-              ? new Date(dto.analysisDate)
-              : null
-            : undefined,
-
-        resultSummary:
-          dto.resultSummary !== undefined
-            ? dto.resultSummary || null
-            : undefined,
-
-        results:
-          dto.results !== undefined
-            ? dto.results
-            : undefined,
-      },
+      return tx.labAnalysis.update({
+        where: { id: current.id },
+        data: {
+          analysisNo:
+            dto.analysisNo !== undefined
+              ? dto.analysisNo || null
+              : undefined,
+          laboratory:
+            dto.laboratory !== undefined
+              ? dto.laboratory || null
+              : undefined,
+          analyst:
+            dto.analyst !== undefined
+              ? dto.analyst || null
+              : undefined,
+          analysisDate:
+            dto.analysisDate !== undefined
+              ? dto.analysisDate
+                ? new Date(dto.analysisDate)
+                : null
+              : undefined,
+          resultSummary:
+            dto.resultSummary !== undefined
+              ? dto.resultSummary || null
+              : undefined,
+          results: dto.results !== undefined ? dto.results : undefined,
+        },
+      });
     });
   }
 
@@ -135,18 +135,23 @@ export class AnalysisService {
     await this.findOne(rawMaterialId, analysisId);
 
     return this.prisma.$transaction(async (tx) => {
+      await this.lockRawMaterial(tx, rawMaterialId);
+      const current = await tx.labAnalysis.findFirst({
+        where: { id: analysisId, rawMaterialId },
+      });
+      if (!current) {
+        throw new NotFoundException("Analysis not found");
+      }
       const analysis = await tx.labAnalysis.update({
-          where: {
-            id: analysisId,
-          },
-          data: {
-            status,
-            completedAt:
-              status === AnalysisStatus.COMPLETED
-                ? new Date()
-                : null,
-          },
-        });
+        where: { id: current.id },
+        data: {
+          status,
+          completedAt:
+            status === AnalysisStatus.COMPLETED
+              ? new Date()
+              : null,
+        },
+      });
 
       await this.syncRawMaterialStatus(tx, rawMaterialId);
       return analysis;
@@ -163,9 +168,16 @@ export class AnalysisService {
     );
 
     await this.prisma.$transaction(async (tx) => {
+      await this.lockRawMaterial(tx, rawMaterialId);
+      const current = await tx.labAnalysis.findFirst({
+        where: { id: analysisId, rawMaterialId },
+      });
+      if (!current) {
+        throw new NotFoundException("Analysis not found");
+      }
       await tx.labAnalysis.delete({
         where: {
-          id: analysisId,
+          id: current.id,
         },
       });
 
@@ -231,6 +243,21 @@ export class AnalysisService {
         releaseStatus,
       },
     });
+  }
+
+  private async lockRawMaterial(
+    tx: Prisma.TransactionClient,
+    rawMaterialId: string,
+  ): Promise<void> {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id"
+      FROM "RawMaterial"
+      WHERE "id" = ${rawMaterialId} AND "archivedAt" IS NULL
+      FOR UPDATE
+    `;
+    if (rows.length === 0) {
+      throw new NotFoundException("Raw material not found");
+    }
   }
 
   private async ensureRawMaterialExists(

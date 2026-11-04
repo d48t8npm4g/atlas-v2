@@ -786,7 +786,7 @@ export default function WarehousePage() {
               aria-label="Warehouse inventory pages"
               className="mt-4 flex items-center justify-between rounded-xl border border-zinc-800 bg-[#111113] px-5 py-4"
             >
-              <p className="text-sm text-zinc-500">
+              <p aria-live="polite" aria-atomic="true" className="text-sm text-zinc-500">
                 Page <span className="font-medium text-zinc-200">{meta.page}</span> of{" "}
                 <span className="font-medium text-zinc-200">{meta.totalPages}</span>
               </p>

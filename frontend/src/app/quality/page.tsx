@@ -362,7 +362,7 @@ export default function QualityPage() {
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
       setExportError(
         err instanceof Error ? err.message : "Quality data export failed.",
@@ -752,7 +752,7 @@ export default function QualityPage() {
               aria-label="Quality record pages"
               className="mt-4 flex items-center justify-between rounded-xl border border-zinc-800 bg-[#111113] px-5 py-4"
             >
-              <p className="text-sm text-zinc-500">
+              <p aria-live="polite" aria-atomic="true" className="text-sm text-zinc-500">
                 Page <span className="font-medium text-zinc-200">{meta.page}</span> of{" "}
                 <span className="font-medium text-zinc-200">{meta.totalPages}</span>
                 <span className="ml-2 text-zinc-600">({meta.total} lots)</span>

@@ -1,17 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 
 import { getRawMaterial } from "../../services/rawMaterialService";
 import {
+  createStockMovement,
+  CreateStockMovementData,
   StockMovement,
   StockMovementType,
   StockMovementsMeta,
   getStockMovements,
 } from "../../services/stockMovementService";
 import { RawMaterial } from "../../types";
+import { useCurrentUser } from "@/lib/useCurrentUser";
 
 const MOVEMENT_TYPE_LABELS: Record<StockMovementType, string> = {
   IN: "Stok Girişi",
@@ -68,6 +72,7 @@ function displayValue(value: string | null | undefined) {
 export default function StockMovementsPage() {
   const params = useParams();
   const router = useRouter();
+  const { canWrite } = useCurrentUser();
 
   const rawMaterialId = params.id as string;
 
@@ -89,6 +94,17 @@ export default function StockMovementsPage() {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [showMovementForm, setShowMovementForm] = useState(false);
+  const [movementSubmitting, setMovementSubmitting] = useState(false);
+  const [movementFormError, setMovementFormError] = useState("");
+  const [movementNotice, setMovementNotice] = useState("");
+  const [movementForm, setMovementForm] = useState({
+    type: "IN" as StockMovementType,
+    quantity: "",
+    referenceNo: "",
+    reason: "",
+    notes: "",
+  });
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
@@ -209,14 +225,79 @@ export default function StockMovementsPage() {
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
+      const safeLotNo = (material?.lotNo ?? rawMaterialId)
+        .normalize("NFC")
+        .replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, "_")
+        .replace(/[. ]+$/g, "")
+        .trim()
+        .slice(0, 100) || rawMaterialId;
       link.href = url;
-      link.download = `stock-movements-${material?.lotNo ?? rawMaterialId}.csv`;
+      link.download = `stock-movements-${safeLotNo}.csv`;
+      document.body.appendChild(link);
       link.click();
-      URL.revokeObjectURL(url);
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
       setExportError(err instanceof Error ? err.message : "CSV export failed.");
     } finally {
       setExporting(false);
+    }
+  }
+
+  async function handleCreateMovement(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setMovementFormError("");
+    setMovementNotice("");
+
+    const quantity = Number(movementForm.quantity);
+    const isAdjustment = movementForm.type === "ADJUSTMENT";
+    if (
+      movementForm.quantity.trim() === "" ||
+      !Number.isFinite(quantity) ||
+      quantity < 0 ||
+      (!isAdjustment && quantity === 0)
+    ) {
+      setMovementFormError(
+        isAdjustment
+          ? "Enter an available stock amount of zero or more."
+          : "Enter a movement quantity greater than zero.",
+      );
+      return;
+    }
+
+    if (!movementForm.reason.trim()) {
+      setMovementFormError("Add a reason so this movement is traceable.");
+      return;
+    }
+
+    setMovementSubmitting(true);
+    try {
+      const payload: CreateStockMovementData = {
+        type: movementForm.type,
+        quantity,
+        unit: material?.unit ?? "",
+        referenceNo: movementForm.referenceNo.trim() || undefined,
+        reason: movementForm.reason.trim(),
+        notes: movementForm.notes.trim() || undefined,
+      };
+      await createStockMovement(rawMaterialId, payload);
+      setMovementForm({
+        type: "IN",
+        quantity: "",
+        referenceNo: "",
+        reason: "",
+        notes: "",
+      });
+      setPage(1);
+      setReloadKey((value) => value + 1);
+      setShowMovementForm(false);
+      setMovementNotice("Stock movement recorded successfully.");
+    } catch (err) {
+      setMovementFormError(
+        err instanceof Error ? err.message : "Stock movement could not be recorded.",
+      );
+    } finally {
+      setMovementSubmitting(false);
     }
   }
 
@@ -230,6 +311,45 @@ export default function StockMovementsPage() {
 
   const filteredMovements = movements;
   const loading = materialLoading || movementsLoading;
+  const movementPreview = (() => {
+    if (!material || movementForm.quantity.trim() === "") return null;
+    const amount = Number(movementForm.quantity);
+    if (!Number.isFinite(amount)) return null;
+
+    const reserved = material.reserved ?? 0;
+    let total = material.quantity;
+    let available = material.remaining;
+    let nextReserved = reserved;
+    let error = "";
+
+    if (amount < 0) error = "Quantity cannot be negative.";
+    else if (movementForm.type !== "ADJUSTMENT" && amount === 0) {
+      error = "Movement quantity must be greater than zero.";
+    }
+
+    if (movementForm.type === "IN") {
+      total += amount;
+      available += amount;
+    } else if (movementForm.type === "OUT") {
+      available -= amount;
+      if (!error && amount > material.remaining) error = "Movement exceeds available stock.";
+    } else if (movementForm.type === "ADJUSTMENT") {
+      available = amount;
+      if (!error && amount + reserved > material.quantity) {
+        error = `Available plus reserved stock cannot exceed ${material.quantity} ${material.unit}.`;
+      }
+    } else if (movementForm.type === "RESERVATION") {
+      available -= amount;
+      nextReserved += amount;
+      if (!error && amount > material.remaining) error = "Reservation exceeds available stock.";
+    } else {
+      available += amount;
+      nextReserved -= amount;
+      if (!error && amount > reserved) error = "Release exceeds reserved stock.";
+    }
+
+    return { total, available, reserved: nextReserved, error };
+  })();
 
   if (loading) {
     return (
@@ -360,6 +480,170 @@ export default function StockMovementsPage() {
             ))}
           </div>
         </section>
+
+        {canWrite && (
+          <section className="mb-6 overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/60">
+            <div className="flex flex-col gap-3 border-b border-zinc-800 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-lg font-semibold">Record stock movement</h2>
+                <p className="mt-1 text-sm text-zinc-500">
+                  Add a traceable receipt, issue, reservation, release, or stock correction for this lot.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMovementForm((open) => !open);
+                  setMovementFormError("");
+                  setMovementNotice("");
+                }}
+                className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm font-semibold text-amber-300 transition hover:bg-amber-500/20"
+              >
+                {showMovementForm ? "Cancel" : "New movement"}
+              </button>
+            </div>
+
+            {movementNotice && !showMovementForm && (
+              <p role="status" className="px-6 py-4 text-sm text-emerald-300">
+                {movementNotice}
+              </p>
+            )}
+
+            {showMovementForm && (
+              <form onSubmit={handleCreateMovement} className="space-y-5 p-6">
+                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  <label className="flex flex-col gap-2 text-sm text-zinc-300">
+                    Movement type
+                    <select
+                      value={movementForm.type}
+                      onChange={(event) =>
+                        setMovementForm((current) => ({
+                          ...current,
+                          type: event.target.value as StockMovementType,
+                        }))
+                      }
+                      className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none focus:border-amber-500"
+                    >
+                      {(Object.keys(MOVEMENT_TYPE_LABELS) as StockMovementType[]).map((type) => (
+                        <option key={type} value={type}>{MOVEMENT_TYPE_LABELS[type]}</option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex flex-col gap-2 text-sm text-zinc-300">
+                    {movementForm.type === "ADJUSTMENT" ? "New available stock" : "Movement quantity"}
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min={movementForm.type === "ADJUSTMENT" ? 0 : undefined}
+                      step="any"
+                      required
+                      value={movementForm.quantity}
+                      onChange={(event) =>
+                        setMovementForm((current) => ({ ...current, quantity: event.target.value }))
+                      }
+                      aria-describedby="movement-quantity-help"
+                      className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none focus:border-amber-500"
+                    />
+                    <span id="movement-quantity-help" className="text-xs text-zinc-500">
+                      {movementForm.type === "ADJUSTMENT"
+                        ? `Enter the target available stock in ${material.unit}; zero is allowed.`
+                        : `Unit: ${material.unit}`}
+                    </span>
+                  </label>
+
+                  <label className="flex flex-col gap-2 text-sm text-zinc-300">
+                    Reference (optional)
+                    <input
+                      value={movementForm.referenceNo}
+                      maxLength={120}
+                      onChange={(event) =>
+                        setMovementForm((current) => ({ ...current, referenceNo: event.target.value }))
+                      }
+                      className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none focus:border-amber-500"
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-2 text-sm text-zinc-300 md:col-span-2 xl:col-span-3">
+                    Reason <span className="text-amber-400">Required</span>
+                    <input
+                      required
+                      maxLength={500}
+                      value={movementForm.reason}
+                      onChange={(event) =>
+                        setMovementForm((current) => ({ ...current, reason: event.target.value }))
+                      }
+                      className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none focus:border-amber-500"
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-2 text-sm text-zinc-300 md:col-span-2 xl:col-span-3">
+                    Notes (optional)
+                    <textarea
+                      rows={3}
+                      maxLength={2000}
+                      value={movementForm.notes}
+                      onChange={(event) =>
+                        setMovementForm((current) => ({ ...current, notes: event.target.value }))
+                      }
+                      className="resize-y rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none focus:border-amber-500"
+                    />
+                  </label>
+                </div>
+
+                {movementPreview && (
+                  <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 px-4 py-3 text-sm">
+                    <p className="text-zinc-400">
+                      Current: {material.quantity} {material.unit} total · {material.remaining} {material.unit} available · {material.reserved ?? 0} {material.unit} reserved
+                    </p>
+                    <p className="mt-1 font-medium text-zinc-200">
+                      After movement: {movementPreview.total} {material.unit} total · {movementPreview.available} {material.unit} available · {movementPreview.reserved} {material.unit} reserved
+                    </p>
+                    {movementPreview.error && (
+                      <p role="alert" className="mt-2 text-sm text-red-300">
+                        {movementPreview.error}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {movementForm.type === "ADJUSTMENT" && (
+                  <p className="rounded-xl border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-sm text-amber-200">
+                    Stock correction sets the available balance to the amount entered; it is not a plus/minus change. The target cannot exceed total quantity minus {material.reserved} {material.unit} reserved.
+                  </p>
+                )}
+
+                {(movementForm.type === "OUT" || movementForm.type === "RESERVATION") && (
+                  <p className="rounded-xl border border-zinc-700 bg-zinc-950/60 px-4 py-3 text-sm text-zinc-400">
+                    Consumption and reservation are allowed only when this lot is released and its COA is current. Available now: {material.remaining} {material.unit}.
+                  </p>
+                )}
+
+                {movementForm.type === "RELEASE" && (
+                  <p className="rounded-xl border border-zinc-700 bg-zinc-950/60 px-4 py-3 text-sm text-zinc-400">
+                    Reserved now: {material.reserved} {material.unit}. A release cannot exceed this amount.
+                  </p>
+                )}
+
+                {movementFormError && (
+                  <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+                    {movementFormError}
+                  </p>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={movementSubmitting || Boolean(movementPreview?.error)}
+                    className="rounded-xl bg-amber-500 px-5 py-2.5 text-sm font-semibold text-black transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {movementSubmitting ? "Recording…" : "Record movement"}
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
+        )}
 
         <section className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/60">
           <div className="border-b border-zinc-800 px-6 py-5">
@@ -591,9 +875,9 @@ export default function StockMovementsPage() {
           )}
 
           {movementMeta && movementMeta.totalPages > 1 && (
-            <div className="flex flex-col gap-3 border-t border-zinc-800 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm text-zinc-500">
-                Showing {(movementMeta.page - 1) * movementMeta.limit + 1}–
+            <nav aria-label="Stock movement pages" className="flex flex-col gap-3 border-t border-zinc-800 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <p aria-live="polite" aria-atomic="true" className="text-sm text-zinc-500">
+                Page {movementMeta.page}. Showing {(movementMeta.page - 1) * movementMeta.limit + 1}–
                 {Math.min(movementMeta.page * movementMeta.limit, movementMeta.total)} of {movementMeta.total}
               </p>
               <div className="flex gap-2">
@@ -617,7 +901,7 @@ export default function StockMovementsPage() {
                   Next
                 </button>
               </div>
-            </div>
+            </nav>
           )}
         </section>
       </div>

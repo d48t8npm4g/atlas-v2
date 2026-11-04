@@ -76,6 +76,23 @@ export class AuditInterceptor implements NestInterceptor {
     if (params.analysisId) return this.prisma.labAnalysis.findFirst({ where: { id: params.analysisId, rawMaterialId: params.rawMaterialId } });
     if (params.id && entityType === "production-batch") return this.prisma.productionBatch.findUnique({ where: { id: params.id } });
     if (params.id && entityType === "user") return this.prisma.user.findUnique({ where: { id: params.id }, select: { id: true, email: true, name: true, role: true, isActive: true, lastLoginAt: true, createdAt: true } });
+    const rawMaterialId = params.rawMaterialId;
+    if (entityType === "stock-movement" && rawMaterialId) {
+      return this.prisma.rawMaterial.findUnique({
+        where: { id: rawMaterialId },
+        select: {
+          id: true,
+          lotNo: true,
+          quantity: true,
+          remaining: true,
+          reserved: true,
+          unit: true,
+          releaseStatus: true,
+          coaStatus: true,
+          analysisStatus: true,
+        },
+      });
+    }
     return null;
   }
 

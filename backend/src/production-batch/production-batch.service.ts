@@ -286,10 +286,20 @@ export class ProductionBatchService {
   async create(
     dto: CreateProductionBatchDto,
   ) {
+    const batchNo = dto.batchNo.trim();
+    const productName = dto.productName.trim();
+    const unit = dto.unit?.trim() || undefined;
+
+    if (!batchNo || !productName) {
+      throw new BadRequestException(
+        "Batch number and product name are required.",
+      );
+    }
+
     const existing =
       await this.prisma.productionBatch.findUnique({
         where: {
-          batchNo: dto.batchNo,
+          batchNo,
         },
       });
 
@@ -299,17 +309,28 @@ export class ProductionBatchService {
       );
     }
 
-    return this.prisma.productionBatch.create({
-      data: {
-        batchNo: dto.batchNo,
-        productName: dto.productName,
-        plannedQuantity:
-          dto.plannedQuantity ?? null,
-        unit: dto.unit ?? null,
-        status:
-          ProductionBatchStatus.PLANNED,
-      },
-    });
+    try {
+      return await this.prisma.productionBatch.create({
+        data: {
+          batchNo,
+          productName,
+          plannedQuantity: dto.plannedQuantity ?? null,
+          unit: unit ?? null,
+          status: ProductionBatchStatus.PLANNED,
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      ) {
+        throw new ConflictException(
+          "A production batch with this batch number already exists.",
+        );
+      }
+
+      throw error;
+    }
   }
 
   async updateStatus(
@@ -317,76 +338,63 @@ export class ProductionBatchService {
     status: ProductionBatchStatus,
     actualQuantity?: number,
   ) {
-    const batch = await this.findOne(id);
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockBatchForUpdate(tx, id);
+      const batch = await tx.productionBatch.findUnique({ where: { id } });
 
-    if (batch.status === status) {
-      return batch;
-    }
+      if (!batch) {
+        throw new NotFoundException("Production batch not found.");
+      }
 
-    const allowedTransitions: Record<
-      ProductionBatchStatus,
-      ProductionBatchStatus[]
-    > = {
-      [ProductionBatchStatus.PLANNED]: [
-        ProductionBatchStatus.IN_PROGRESS,
-        ProductionBatchStatus.CANCELLED,
-      ],
-      [ProductionBatchStatus.IN_PROGRESS]: [
-        ProductionBatchStatus.COMPLETED,
-        ProductionBatchStatus.CANCELLED,
-      ],
-      [ProductionBatchStatus.COMPLETED]: [],
-      [ProductionBatchStatus.CANCELLED]: [],
-    };
+      if (batch.status === status) return batch;
 
-    if (!allowedTransitions[batch.status].includes(status)) {
-      throw new BadRequestException(
-        `Production batch cannot transition from ${batch.status} to ${status}.`,
-      );
-    }
+      const allowedTransitions: Record<
+        ProductionBatchStatus,
+        ProductionBatchStatus[]
+      > = {
+        [ProductionBatchStatus.PLANNED]: [
+          ProductionBatchStatus.IN_PROGRESS,
+          ProductionBatchStatus.CANCELLED,
+        ],
+        [ProductionBatchStatus.IN_PROGRESS]: [
+          ProductionBatchStatus.COMPLETED,
+          ProductionBatchStatus.CANCELLED,
+        ],
+        [ProductionBatchStatus.COMPLETED]: [],
+        [ProductionBatchStatus.CANCELLED]: [],
+      };
 
-    if (
-      status ===
-      ProductionBatchStatus.COMPLETED
-    ) {
+      if (!allowedTransitions[batch.status].includes(status)) {
+        throw new BadRequestException(
+          `Production batch cannot transition from ${batch.status} to ${status}.`,
+        );
+      }
+
       if (
-        actualQuantity === undefined ||
-        actualQuantity === null ||
-        !Number.isFinite(actualQuantity) ||
-        actualQuantity <= 0
+        status === ProductionBatchStatus.COMPLETED &&
+        (actualQuantity === undefined ||
+          actualQuantity === null ||
+          !Number.isFinite(actualQuantity) ||
+          actualQuantity <= 0)
       ) {
         throw new BadRequestException(
           "Actual quantity must be greater than zero when completing a production batch.",
         );
       }
-    }
 
-    const now = new Date();
-
-    const statusUpdate = await this.prisma.productionBatch.updateMany({
-      where: {
-        id,
-        status: batch.status,
-      },
-      data: {
-        status,
-        ...(status === ProductionBatchStatus.IN_PROGRESS
-          ? { startedAt: now }
-          : {}),
-        ...(status === ProductionBatchStatus.COMPLETED
-          ? { completedAt: now, actualQuantity }
-          : {}),
-      },
-    });
-
-    if (statusUpdate.count !== 1) {
-      throw new ConflictException(
-        "Production batch status changed concurrently. Refresh and retry.",
-      );
-    }
-
-    return this.prisma.productionBatch.findUnique({
-      where: { id },
+      const now = new Date();
+      return tx.productionBatch.update({
+        where: { id },
+        data: {
+          status,
+          ...(status === ProductionBatchStatus.IN_PROGRESS
+            ? { startedAt: now }
+            : {}),
+          ...(status === ProductionBatchStatus.COMPLETED
+            ? { completedAt: now, actualQuantity }
+            : {}),
+        },
+      });
     });
   }
 
@@ -407,6 +415,7 @@ export class ProductionBatchService {
 
     return this.prisma.$transaction(
       async (tx) => {
+        await this.lockBatchForUpdate(tx, productionBatchId);
         const batch =
           await tx.productionBatch.findUnique({
             where: {
@@ -622,6 +631,7 @@ export class ProductionBatchService {
   ) {
     return this.prisma.$transaction(
       async (tx) => {
+        await this.lockBatchForUpdate(tx, productionBatchId);
         const batch =
           await tx.productionBatch.findUnique({
             where: {
@@ -758,5 +768,17 @@ export class ProductionBatchService {
         };
       },
     );
+  }
+
+  private async lockBatchForUpdate(
+    tx: Prisma.TransactionClient,
+    productionBatchId: string,
+  ): Promise<void> {
+    await tx.$queryRaw`
+      SELECT "id"
+      FROM "ProductionBatch"
+      WHERE "id" = ${productionBatchId}
+      FOR UPDATE
+    `;
   }
 }

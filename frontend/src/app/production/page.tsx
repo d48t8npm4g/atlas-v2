@@ -663,8 +663,8 @@ export default function ProductionPage() {
           <div className="mt-4 space-y-4">
             {meta && meta.totalPages > 1 && (
               <nav aria-label="Production batch pages" className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900/60 px-5 py-4">
-                <p className="text-sm text-zinc-500">
-                  Showing {(meta.page - 1) * meta.limit + 1}–{Math.min(meta.page * meta.limit, meta.total)} of {meta.total}
+                <p aria-live="polite" aria-atomic="true" className="text-sm text-zinc-500">
+                  Page {meta.page}. Showing {(meta.page - 1) * meta.limit + 1}–{Math.min(meta.page * meta.limit, meta.total)} of {meta.total}
                 </p>
                 <div className="flex gap-2">
                   <button type="button" disabled={!meta.hasPreviousPage || loading} onClick={() => { setLoading(true); setError(null); setPage((current) => Math.max(current - 1, 1)); }} className="rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-300 disabled:cursor-not-allowed disabled:opacity-40">Previous</button>

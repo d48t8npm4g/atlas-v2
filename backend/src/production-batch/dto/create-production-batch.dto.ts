@@ -2,8 +2,8 @@ import {
   IsNotEmpty,
   IsNumber,
   IsOptional,
+  IsPositive,
   IsString,
-  Min,
 } from "class-validator";
 
 export class CreateProductionBatchDto {
@@ -17,7 +17,7 @@ export class CreateProductionBatchDto {
 
   @IsOptional()
   @IsNumber({ allowNaN: false, allowInfinity: false })
-  @Min(0)
+  @IsPositive()
   plannedQuantity?: number | null;
 
   @IsOptional()

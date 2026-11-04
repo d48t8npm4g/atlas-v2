@@ -44,12 +44,14 @@ export default function NewRawMaterialPage() {
     setError("");
 
     if (
-      !lotNo ||
-      !name ||
-      !supplier ||
-      !warehouse
+      !lotNo.trim() ||
+      !name.trim() ||
+      !supplier.trim() ||
+      !warehouse.trim() ||
+      quantity === "" ||
+      remaining === ""
     ) {
-      setError("Please fill all required fields.");
+      setError("Complete all required fields, including both stock quantities.");
       return;
     }
 
@@ -57,13 +59,13 @@ export default function NewRawMaterialPage() {
       setLoading(true);
 
       await createRawMaterial({
-        lotNo,
-        name,
-        supplier,
-        warehouse,
+        lotNo: lotNo.trim(),
+        name: name.trim(),
+        supplier: supplier.trim(),
+        warehouse: warehouse.trim(),
         quantity: Number(quantity),
         remaining: Number(remaining),
-        unit,
+        unit: unit.trim(),
         coaStatus,
         analysisStatus,
       });
@@ -71,8 +73,7 @@ export default function NewRawMaterialPage() {
       router.push("/raw-materials");
       router.refresh();
     } catch (err) {
-      console.error(err);
-      setError("Failed to create raw material.");
+      setError(err instanceof Error ? err.message : "Failed to create raw material.");
     } finally {
       setLoading(false);
     }
@@ -90,7 +91,7 @@ export default function NewRawMaterialPage() {
         <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-8">
 
           {error && (
-            <div className="mb-6 rounded-lg border border-red-700 bg-red-900/30 p-3 text-red-300">
+            <div role="alert" className="mb-6 rounded-lg border border-red-700 bg-red-900/30 p-3 text-red-300">
               {error}
             </div>
           )}
@@ -100,89 +101,105 @@ export default function NewRawMaterialPage() {
             className="space-y-6"
           >
             <div>
-              <label className="mb-2 block text-sm">
+              <label htmlFor="lot-number" className="mb-2 block text-sm">
                 Lot Number
               </label>
 
               <input
+                id="lot-number"
                 value={lotNo}
                 onChange={(e) =>
                   setLotNo(e.target.value)
                 }
                 className="w-full rounded-lg border border-zinc-700 bg-zinc-800 p-3"
+                required
               />
             </div>
 
             <div>
-              <label className="mb-2 block text-sm">
+              <label htmlFor="material-name" className="mb-2 block text-sm">
                 Material Name
               </label>
 
               <input
+                id="material-name"
                 value={name}
                 onChange={(e) =>
                   setName(e.target.value)
                 }
                 className="w-full rounded-lg border border-zinc-700 bg-zinc-800 p-3"
+                required
               />
             </div>
 
             <div>
-              <label className="mb-2 block text-sm">
+              <label htmlFor="supplier" className="mb-2 block text-sm">
                 Supplier
               </label>
 
               <input
+                id="supplier"
                 value={supplier}
                 onChange={(e) =>
                   setSupplier(e.target.value)
                 }
                 className="w-full rounded-lg border border-zinc-700 bg-zinc-800 p-3"
+                required
               />
             </div>
 
             <div>
-              <label className="mb-2 block text-sm">
+              <label htmlFor="warehouse" className="mb-2 block text-sm">
                 Warehouse
               </label>
 
               <input
+                id="warehouse"
                 value={warehouse}
                 onChange={(e) =>
                   setWarehouse(e.target.value)
                 }
                 className="w-full rounded-lg border border-zinc-700 bg-zinc-800 p-3"
+                required
               />
             </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="mb-2 block text-sm">
+                <label htmlFor="quantity" className="mb-2 block text-sm">
                   Quantity
                 </label>
 
                 <input
+                  id="quantity"
                   type="number"
+                  min="0"
+                  step="any"
                   value={quantity}
                   onChange={(e) =>
                     setQuantity(e.target.value)
                   }
                   className="w-full rounded-lg border border-zinc-700 bg-zinc-800 p-3"
+                  required
                 />
               </div>
 
               <div>
-                <label className="mb-2 block text-sm">
+                <label htmlFor="remaining" className="mb-2 block text-sm">
                   Remaining
                 </label>
 
                 <input
+                  id="remaining"
                   type="number"
+                  min="0"
+                  step="any"
                   value={remaining}
                   onChange={(e) =>
                     setRemaining(e.target.value)
                   }
                   className="w-full rounded-lg border border-zinc-700 bg-zinc-800 p-3"
+                  required
                 />
               </div>
             </div>

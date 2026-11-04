@@ -53,8 +53,8 @@ export default function Sidebar() {
       : NAV_ITEMS;
 
   return (
-    <aside className="h-screen w-64 border-r border-zinc-800 bg-zinc-950 p-6">
-      <div>
+    <aside className="w-full shrink-0 border-b border-zinc-800 bg-zinc-950 md:h-screen md:w-64 md:border-b-0 md:border-r">
+      <div className="px-4 pb-3 pt-4 md:p-6">
         <h1 className="text-3xl font-black text-white">
           ATLAS
         </h1>
@@ -64,7 +64,10 @@ export default function Sidebar() {
         </p>
       </div>
 
-      <nav className="mt-12 flex flex-col gap-2">
+      <nav
+        aria-label="Primary navigation"
+        className="flex gap-2 overflow-x-auto px-4 pb-3 md:mt-12 md:flex-col md:overflow-visible md:px-6 md:pb-0"
+      >
         {navItems.map((item) => {
           const isActive = isActivePath(pathname, item.href);
 
@@ -72,10 +75,11 @@ export default function Sidebar() {
             <Link
               key={item.href}
               href={item.href}
+              aria-current={isActive ? "page" : undefined}
               className={
                 isActive
-                  ? "rounded-xl bg-blue-600 px-4 py-3 text-left text-white"
-                  : "rounded-xl px-4 py-3 text-left text-zinc-400 hover:bg-zinc-900"
+                  ? "shrink-0 whitespace-nowrap rounded-xl bg-blue-600 px-4 py-3 text-left text-white md:shrink"
+                  : "shrink-0 whitespace-nowrap rounded-xl px-4 py-3 text-left text-zinc-400 hover:bg-zinc-900 md:shrink"
               }
             >
               {item.label}

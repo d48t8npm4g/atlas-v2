@@ -293,7 +293,7 @@ export default function AuditLogPage() {
 
         {!isLoading && meta && meta.totalPages > 1 && (
           <nav aria-label="Audit log pages" className="flex items-center justify-between rounded-xl border border-zinc-800 px-5 py-4">
-            <p className="text-sm text-zinc-400">
+            <p aria-live="polite" aria-atomic="true" className="text-sm text-zinc-400">
               Page <span className="font-medium text-white">{meta.page}</span> of{" "}
               <span className="font-medium text-white">{meta.totalPages}</span>
               <span className="ml-2 text-zinc-500">({meta.total} records)</span>

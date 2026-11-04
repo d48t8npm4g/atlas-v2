@@ -99,31 +99,31 @@ export default function Topbar() {
   const avatarInitial = displayName.charAt(0).toUpperCase();
 
   return (
-    <header className="flex h-20 items-center justify-between border-b border-zinc-800 bg-zinc-950 px-8">
-      <div>
-        <h2 className="text-2xl font-bold text-white">{title}</h2>
+    <header className="flex min-h-20 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-950 px-4 py-3 sm:h-20 sm:flex-nowrap sm:px-8 sm:py-0">
+      <div className="min-w-0">
+        <h2 className="truncate text-xl font-bold text-white sm:text-2xl">{title}</h2>
 
-        <p className="text-sm text-zinc-400">
+        <p className="truncate text-xs text-zinc-400 sm:text-sm">
           Welcome back, {user?.name?.trim() || user?.email || "to Atlas"} 👋
         </p>
       </div>
 
-      <div className="flex items-center gap-4">
+      <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:gap-4">
         <GlobalSearch />
         {user && (
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <div className="hidden text-right sm:block">
               <p className="text-sm font-medium text-white">{displayName}</p>
               <p className="text-xs text-zinc-500">{user.email}</p>
             </div>
             <div
               aria-hidden="true"
-              className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-600 font-bold text-white"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-600 text-sm font-bold text-white sm:h-11 sm:w-11 sm:text-base"
             >
               {avatarInitial}
             </div>
             <button
-              className="rounded-xl border border-zinc-700 px-3 py-2 text-sm text-zinc-300 transition hover:border-zinc-500 hover:text-white disabled:opacity-50"
+              className="whitespace-nowrap rounded-xl border border-zinc-700 px-2 py-2 text-xs text-zinc-300 transition hover:border-zinc-500 hover:text-white disabled:opacity-50 sm:px-3 sm:text-sm"
               disabled={isLoggingOut}
               onClick={handleLogout}
               type="button"

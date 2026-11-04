@@ -406,8 +406,26 @@ export class RawMaterialService {
     this.validateStockLevels(dto.quantity, dto.remaining);
 
     try {
-      return await this.prisma.rawMaterial.create({
-        data: dto,
+      return await this.prisma.$transaction(async (tx) => {
+        const rawMaterial = await tx.rawMaterial.create({ data: dto });
+
+        if (dto.remaining > 0) {
+          const isFullOpeningBalance = dto.remaining === dto.quantity;
+          await tx.stockMovement.create({
+            data: {
+              rawMaterialId: rawMaterial.id,
+              type: isFullOpeningBalance ? "IN" : "ADJUSTMENT",
+              quantity: isFullOpeningBalance ? dto.quantity : dto.remaining,
+              unit: dto.unit,
+              referenceNo: dto.lotNo,
+              reason: "Opening stock balance",
+              notes: `Initial total quantity: ${dto.quantity} ${dto.unit}; available stock: ${dto.remaining} ${dto.unit}.`,
+              movementDate: new Date(),
+            },
+          });
+        }
+
+        return rawMaterial;
       });
     } catch (error) {
       this.handlePrismaError(error);
@@ -418,33 +436,84 @@ export class RawMaterialService {
     id: string,
     dto: UpdateRawMaterialDto,
   ) {
+    const { adjustmentReason: rawAdjustmentReason, ...updateData } = dto;
     const existing = await this.findOne(id);
+    const adjustmentReason = rawAdjustmentReason?.trim();
+    const nextQuantity = dto.quantity ?? existing.quantity;
+    const nextRemaining = dto.remaining ?? existing.remaining;
+    const nextUnit = dto.unit?.trim() || existing.unit;
+    const inventoryChanged =
+      nextQuantity !== existing.quantity ||
+      nextRemaining !== existing.remaining ||
+      nextUnit !== existing.unit;
+
+    if (inventoryChanged && !adjustmentReason) {
+      throw new BadRequestException(
+        "Provide a reason when changing stock quantities or unit.",
+      );
+    }
+
     this.validateStockLevels(
-      dto.quantity ?? existing.quantity,
-      dto.remaining ?? existing.remaining,
+      nextQuantity,
+      nextRemaining,
       existing.reserved,
     );
 
     try {
-      const stockUpdate = await this.prisma.rawMaterial.updateMany({
-        where: {
-          id,
-          archivedAt: null,
-          quantity: existing.quantity,
-          remaining: existing.remaining,
-          reserved: existing.reserved,
-        },
-        data: dto,
+      return await this.prisma.$transaction(async (tx) => {
+        if (nextUnit !== existing.unit) {
+          const movementHistory = await tx.stockMovement.findFirst({
+            where: { rawMaterialId: id },
+            select: { id: true },
+          });
+
+          if (movementHistory) {
+            throw new BadRequestException(
+              "The unit cannot be changed after stock movement history exists. Create a new raw material lot to use a different unit.",
+            );
+          }
+        }
+
+        const stockUpdate = await tx.rawMaterial.updateMany({
+          where: {
+            id,
+            archivedAt: null,
+            quantity: existing.quantity,
+            remaining: existing.remaining,
+            reserved: existing.reserved,
+            unit: existing.unit,
+          },
+          data: { ...updateData, unit: nextUnit },
+        });
+
+        if (stockUpdate.count !== 1) {
+          const current = await tx.rawMaterial.findFirst({
+            where: { id, archivedAt: null },
+            select: { id: true },
+          });
+          if (!current) throw new NotFoundException("Raw material not found.");
+          throw new ConflictException(
+            "Stock changed while updating this raw material. Refresh and retry.",
+          );
+        }
+
+        if (inventoryChanged) {
+          await tx.stockMovement.create({
+            data: {
+              rawMaterialId: id,
+              type: "ADJUSTMENT",
+              quantity: nextRemaining,
+              unit: nextUnit,
+              referenceNo: existing.lotNo,
+              reason: adjustmentReason!,
+              notes: `Total quantity: ${existing.quantity} ${existing.unit} -> ${nextQuantity} ${nextUnit}; remaining stock: ${existing.remaining} ${existing.unit} -> ${nextRemaining} ${nextUnit}.`,
+              movementDate: new Date(),
+            },
+          });
+        }
+
+        return tx.rawMaterial.findUnique({ where: { id } });
       });
-
-      if (stockUpdate.count !== 1) {
-        await this.findOne(id);
-        throw new ConflictException(
-          "Stock changed while updating this raw material. Refresh and retry.",
-        );
-      }
-
-      return this.findOne(id);
     } catch (error) {
       this.handlePrismaError(error);
     }

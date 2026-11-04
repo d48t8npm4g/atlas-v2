@@ -208,6 +208,7 @@ function DetailItem({
 function CoaCard({
   coa,
   actionLoading,
+  fileUploading,
   onStatusChange,
   onEdit,
   onDelete,
@@ -218,6 +219,7 @@ function CoaCard({
 }: {
   coa: CoaDocument;
   actionLoading: boolean;
+  fileUploading: boolean;
   onStatusChange: (
     status: "PENDING" | "APPROVED" | "REJECTED",
   ) => void;
@@ -359,8 +361,10 @@ function CoaCard({
           </span>
         )}
         {canWrite && (
-          <label className="cursor-pointer rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 transition hover:border-amber-500 hover:text-amber-300">
-            {actionLoading ? "Uploading…" : coa.fileUrl ? "Replace File" : "Upload File"}
+          <label className="cursor-pointer rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 transition hover:border-amber-500 hover:text-amber-300 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-amber-400">
+            <span aria-live="polite" aria-atomic="true">
+              {fileUploading ? "Uploading…" : actionLoading ? "Working…" : coa.fileUrl ? "Replace File" : "Upload File"}
+            </span>
             <input
               accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
               className="sr-only"
@@ -540,6 +544,7 @@ export default function RawMaterialDetailPage() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [detailReloadKey, setDetailReloadKey] = useState(0);
   const [productionUsages, setProductionUsages] =
     useState<RawMaterialProductionUsage[]>([]);
   const [traceabilityLoading, setTraceabilityLoading] = useState(true);
@@ -554,6 +559,7 @@ export default function RawMaterialDetailPage() {
   const [coaEditingId, setCoaEditingId] = useState<string | null>(null);
   const [coaSubmitting, setCoaSubmitting] = useState(false);
   const [coaActionId, setCoaActionId] = useState<string | null>(null);
+  const [coaFileUploadingId, setCoaFileUploadingId] = useState<string | null>(null);
   const [coaFormError, setCoaFormError] = useState("");
   const [coaFile, setCoaFile] = useState<File | null>(null);
   const [coaFileError, setCoaFileError] = useState("");
@@ -582,6 +588,10 @@ export default function RawMaterialDetailPage() {
     resultSummary: "",
     results: "",
   });
+
+  function retryDetailLoad() {
+    setDetailReloadKey((current) => current + 1);
+  }
 
   useEffect(() => {
     if (!id) return;
@@ -711,7 +721,7 @@ export default function RawMaterialDetailPage() {
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id, detailReloadKey]);
 
   async function handleCreateCoa(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -753,9 +763,10 @@ export default function RawMaterialDetailPage() {
         });
 
         setCoas((current) => [created, ...current]);
-        setMaterial(await getRawMaterial(id));
 
         if (coaFile) {
+          setCoaActionId(created.id);
+          setCoaFileUploadingId(created.id);
           try {
             const uploaded = await uploadCoaFile(id, created.id, coaFile);
             setCoas((current) => current.map((coa) => coa.id === uploaded.id ? uploaded : coa));
@@ -765,8 +776,13 @@ export default function RawMaterialDetailPage() {
               ? uploadError.message
               : "Attachment upload failed.";
             setCoaUploadError(`COA was saved, but its file was not uploaded: ${message}`);
+          } finally {
+            setCoaActionId(null);
+            setCoaFileUploadingId(null);
           }
         }
+
+        setMaterial(await getRawMaterial(id));
       }
 
       setCoaForm({
@@ -818,6 +834,7 @@ export default function RawMaterialDetailPage() {
     }
 
     setCoaActionId(coaId);
+    setCoaFileUploadingId(coaId);
     setCoaUploadError("");
     try {
       const updated = await uploadCoaFile(id, coaId, file);
@@ -827,6 +844,7 @@ export default function RawMaterialDetailPage() {
       setCoaUploadError(uploadError instanceof Error ? uploadError.message : "COA file could not be uploaded.");
     } finally {
       setCoaActionId(null);
+      setCoaFileUploadingId(null);
     }
   }
 
@@ -1059,7 +1077,7 @@ export default function RawMaterialDetailPage() {
       <div className="text-white">
         <div className="mx-auto flex min-h-[70vh] max-w-[1400px] items-center justify-center">
           <div className="flex flex-col items-center gap-4">
-            <div className="h-9 w-9 animate-spin rounded-full border-2 border-zinc-700 border-t-amber-400" />
+            <div className="h-9 w-9 motion-safe:animate-spin rounded-full border-2 border-zinc-700 border-t-amber-400" />
 
             <p className="text-sm text-zinc-500">
               Loading raw material...
@@ -1080,7 +1098,7 @@ export default function RawMaterialDetailPage() {
             </div>
 
             <h1 className="mt-4 text-lg font-semibold text-zinc-100">
-              Raw material not found
+              {error ? "Raw material unavailable" : "Raw material not found"}
             </h1>
 
             <p className="mt-2 text-sm leading-6 text-zinc-500">
@@ -1097,6 +1115,16 @@ export default function RawMaterialDetailPage() {
             >
               Back to Raw Materials
             </button>
+            {error && (
+              <button
+                type="button"
+                onClick={retryDetailLoad}
+                aria-label="Retry loading raw material details"
+                className="mt-3 rounded-xl border border-zinc-700 px-4 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-amber-400 hover:text-amber-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              >
+                Try again
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -1455,7 +1483,7 @@ export default function RawMaterialDetailPage() {
                   </span>
                   <input
                     accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
-                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-zinc-300 file:mr-4 file:rounded-lg file:border-0 file:bg-zinc-800 file:px-3 file:py-2 file:text-xs file:text-zinc-200"
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-zinc-300 outline-none transition focus-visible:border-amber-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 file:mr-4 file:rounded-lg file:border-0 file:bg-zinc-800 file:px-3 file:py-2 file:text-xs file:text-zinc-200"
                     disabled={coaSubmitting}
                     onChange={(event) => {
                       const selectedFile = event.currentTarget.files?.[0] ?? null;
@@ -1504,7 +1532,7 @@ export default function RawMaterialDetailPage() {
 
           {coaLoading ? (
             <div className="mt-6 rounded-xl border border-zinc-800 bg-zinc-950/60 p-8 text-center">
-              <div className="mx-auto h-7 w-7 animate-spin rounded-full border-2 border-zinc-700 border-t-amber-400" />
+              <div className="mx-auto h-7 w-7 motion-safe:animate-spin rounded-full border-2 border-zinc-700 border-t-amber-400" />
 
               <p className="mt-3 text-sm text-zinc-500">
                 Loading COA documents...
@@ -1520,6 +1548,14 @@ export default function RawMaterialDetailPage() {
                 The raw material itself was loaded successfully, but the COA
                 records could not be retrieved.
               </p>
+              <button
+                type="button"
+                onClick={retryDetailLoad}
+                aria-label="Retry loading COA documents"
+                className="mt-4 rounded-lg border border-zinc-700 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-amber-400 hover:text-amber-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              >
+                Try again
+              </button>
             </div>
           ) : coas.length === 0 ? (
             <div className="mt-6 rounded-xl border border-dashed border-zinc-800 bg-zinc-950/40 p-8 text-center">
@@ -1542,7 +1578,8 @@ export default function RawMaterialDetailPage() {
                 <CoaCard
                   key={coa.id}
                   coa={coa}
-                  actionLoading={coaActionId === coa.id}
+                  actionLoading={coaActionId === coa.id || coaFileUploadingId === coa.id}
+                  fileUploading={coaFileUploadingId === coa.id}
                   canWrite={canWrite}
                   isAdmin={isAdmin}
                   rawMaterialId={id}
@@ -1829,7 +1866,7 @@ export default function RawMaterialDetailPage() {
 
           {analysisLoading ? (
             <div className="mt-6 rounded-xl border border-zinc-800 bg-zinc-950/60 p-8 text-center">
-              <div className="mx-auto h-7 w-7 animate-spin rounded-full border-2 border-zinc-700 border-t-amber-400" />
+              <div className="mx-auto h-7 w-7 motion-safe:animate-spin rounded-full border-2 border-zinc-700 border-t-amber-400" />
               <p className="mt-3 text-sm text-zinc-500">
                 Loading laboratory analyses...
               </p>
@@ -1839,6 +1876,14 @@ export default function RawMaterialDetailPage() {
               <p className="text-sm font-medium text-red-400">
                 {analysisError}
               </p>
+              <button
+                type="button"
+                onClick={retryDetailLoad}
+                aria-label="Retry loading laboratory analyses"
+                className="mt-4 rounded-lg border border-zinc-700 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-amber-400 hover:text-amber-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              >
+                Try again
+              </button>
             </div>
           ) : analyses.length === 0 ? (
             <div className="mt-6 rounded-xl border border-dashed border-zinc-800 bg-zinc-950/40 p-8 text-center">
@@ -1909,7 +1954,17 @@ export default function RawMaterialDetailPage() {
             {traceabilityLoading ? (
               <p className="mt-3 text-xs text-zinc-500">Loading production history…</p>
             ) : traceabilityError ? (
-              <p className="mt-3 text-xs text-red-400">{traceabilityError}</p>
+              <div className="mt-3">
+                <p className="text-xs text-red-400">{traceabilityError}</p>
+                <button
+                  type="button"
+                  onClick={retryDetailLoad}
+                  aria-label="Retry loading production traceability"
+                  className="mt-3 rounded-lg border border-zinc-700 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-amber-400 hover:text-amber-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                >
+                  Try again
+                </button>
+              </div>
             ) : productionUsages.length === 0 ? (
               <p className="mt-3 text-xs leading-5 text-zinc-500">
                 This lot has not been used in a production batch.

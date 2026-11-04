@@ -22,6 +22,13 @@ type FormState = Omit<
 > & {
   quantity: string;
   remaining: string;
+  adjustmentReason: string;
+};
+
+type StockSnapshot = {
+  quantity: number;
+  remaining: number;
+  unit: string;
 };
 
 const INITIAL_FORM: FormState = {
@@ -34,6 +41,7 @@ const INITIAL_FORM: FormState = {
   unit: "",
   coaStatus: "PENDING",
   analysisStatus: "WAITING",
+  adjustmentReason: "",
 };
 
 function FieldLabel({
@@ -68,6 +76,8 @@ export default function EditRawMaterialPage() {
 
   const [form, setForm] =
     useState<FormState>(INITIAL_FORM);
+  const [stockSnapshot, setStockSnapshot] =
+    useState<StockSnapshot | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -103,6 +113,12 @@ export default function EditRawMaterialPage() {
           unit: data.unit,
           coaStatus: data.coaStatus,
           analysisStatus: data.analysisStatus,
+          adjustmentReason: "",
+        });
+        setStockSnapshot({
+          quantity: data.quantity,
+          remaining: data.remaining,
+          unit: data.unit,
         });
       } catch (err) {
         console.error(
@@ -131,7 +147,7 @@ export default function EditRawMaterialPage() {
 
   function handleChange(
     event: ChangeEvent<
-      HTMLInputElement | HTMLSelectElement
+      HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
     >,
   ) {
     const { name, value } = event.target;
@@ -211,10 +227,21 @@ export default function EditRawMaterialPage() {
       return;
     }
 
+    const inventoryChanged = Boolean(
+      stockSnapshot &&
+        (quantity !== stockSnapshot.quantity ||
+          remaining !== stockSnapshot.remaining ||
+          form.unit.trim() !== stockSnapshot.unit),
+    );
+    if (inventoryChanged && !form.adjustmentReason.trim()) {
+      setError("Explain why the stock quantity or unit is changing.");
+      return;
+    }
+
     try {
       setSaving(true);
 
-      await updateRawMaterial(id, {
+      const updateData = {
         lotNo: form.lotNo.trim(),
         name: form.name.trim(),
         supplier: form.supplier.trim(),
@@ -224,7 +251,11 @@ export default function EditRawMaterialPage() {
         unit: form.unit.trim(),
         coaStatus: form.coaStatus,
         analysisStatus: form.analysisStatus,
-      });
+        ...(inventoryChanged
+          ? { adjustmentReason: form.adjustmentReason.trim() }
+          : {}),
+      };
+      await updateRawMaterial(id, updateData);
 
       setSuccess(
         "Raw material updated successfully.",
@@ -234,13 +265,10 @@ export default function EditRawMaterialPage() {
         router.push(`/raw-materials/${id}`);
       }, 700);
     } catch (err) {
-      console.error(
-        "Failed to update raw material:",
-        err,
-      );
-
       setError(
-        "The raw material could not be updated. Please check the backend connection and try again.",
+        err instanceof Error
+          ? err.message
+          : "The raw material could not be updated.",
       );
     } finally {
       setSaving(false);
@@ -252,7 +280,7 @@ export default function EditRawMaterialPage() {
       <div className="text-white">
         <div className="mx-auto flex min-h-[70vh] max-w-[1200px] items-center justify-center">
           <div className="flex flex-col items-center gap-4">
-            <div className="h-9 w-9 animate-spin rounded-full border-2 border-zinc-700 border-t-amber-400" />
+            <div className="h-9 w-9 motion-safe:animate-spin rounded-full border-2 border-zinc-700 border-t-amber-400" />
 
             <p className="text-sm text-zinc-500">
               Loading raw material...
@@ -313,6 +341,13 @@ export default function EditRawMaterialPage() {
         )
       : 0;
 
+  const stockNeedsReason = Boolean(
+    stockSnapshot &&
+      (quantityNumber !== stockSnapshot.quantity ||
+        remainingNumber !== stockSnapshot.remaining ||
+        form.unit.trim() !== stockSnapshot.unit),
+  );
+
   if (userLoading || !canWrite) return null;
 
   return (
@@ -370,13 +405,13 @@ export default function EditRawMaterialPage() {
 
         {/* Alerts */}
         {error && (
-          <div className="mb-6 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+          <div role="alert" className="mb-6 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
             {error}
           </div>
         )}
 
         {success && (
-          <div className="mb-6 rounded-xl border border-green-500/20 bg-green-500/10 px-4 py-3 text-sm text-green-400">
+          <div role="status" className="mb-6 rounded-xl border border-green-500/20 bg-green-500/10 px-4 py-3 text-sm text-green-400">
             {success}
           </div>
         )}
@@ -463,6 +498,9 @@ export default function EditRawMaterialPage() {
                   placeholder="e.g. kg"
                   className={inputClass}
                 />
+                <p className="mt-2 text-xs leading-5 text-zinc-500">
+                  Changing the unit is blocked after stock movements exist so the recorded history stays consistent.
+                </p>
               </div>
             </div>
           </section>
@@ -524,6 +562,31 @@ export default function EditRawMaterialPage() {
                 </div>
               </div>
             </div>
+
+            {stockNeedsReason && (
+              <div className="border-t border-zinc-800 px-6 py-5">
+                <label
+                  className="mb-2 block text-sm font-medium text-zinc-300"
+                  htmlFor="adjustment-reason"
+                >
+                  Reason for stock change <span className="text-amber-400">*</span>
+                </label>
+                <textarea
+                  id="adjustment-reason"
+                  name="adjustmentReason"
+                  value={form.adjustmentReason}
+                  onChange={handleChange}
+                  maxLength={500}
+                  required
+                  rows={3}
+                  placeholder="Explain why the quantity or unit is changing."
+                  className={`${inputClass} resize-y`}
+                />
+                <p className="mt-2 text-xs text-zinc-500">
+                  This reason is saved to the lot&apos;s stock movement history.
+                </p>
+              </div>
+            )}
 
             {quantityNumber > 0 && (
               <div className="border-t border-zinc-800 px-6 py-5">

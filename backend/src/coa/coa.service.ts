@@ -13,6 +13,7 @@ import {
   AnalysisStatus,
   Prisma,
 } from "../generated/prisma/client.js";
+import type { CoaDocument } from "../generated/prisma/client.js";
 
 import { PrismaService } from "../prisma/prisma.service.js";
 import { CreateCoaDto } from "./dto/create-coa.dto.js";
@@ -94,6 +95,7 @@ export class CoaService {
     };
 
     return this.prisma.$transaction(async (tx) => {
+      await this.lockRawMaterial(tx, rawMaterialId);
       const coa = await tx.coaDocument.create({ data });
       await this.syncRawMaterialStatus(tx, rawMaterialId);
       return coa;
@@ -105,15 +107,14 @@ export class CoaService {
     coaId: string,
     status: CoaStatus,
   ) {
-    const coa = await this.findOne(
-      rawMaterialId,
-      coaId,
-    );
+    await this.findOne(rawMaterialId, coaId);
 
     return this.prisma.$transaction(async (tx) => {
+      await this.lockRawMaterial(tx, rawMaterialId);
+      const current = await this.lockCoa(tx, rawMaterialId, coaId);
       const updatedCoa = await tx.coaDocument.update({
         where: {
-          id: coa.id,
+          id: current.id,
         },
         data: {
           status,
@@ -130,44 +131,44 @@ export class CoaService {
     coaId: string,
     dto: UpdateCoaMetadataDto,
   ) {
-    const existing = await this.findOne(rawMaterialId, coaId);
-    const issueDate =
-      dto.issueDate === undefined
-        ? existing.issueDate
-        : dto.issueDate === null
-          ? null
-          : new Date(dto.issueDate);
-    const expiryDate =
-      dto.expiryDate === undefined
-        ? existing.expiryDate
-        : dto.expiryDate === null
-          ? null
-          : new Date(dto.expiryDate);
-    const issueDateChanged =
-      dto.issueDate !== undefined &&
-      (issueDate?.getTime() ?? null) !== (existing.issueDate?.getTime() ?? null);
-    const expiryDateChanged =
-      dto.expiryDate !== undefined &&
-      (expiryDate?.getTime() ?? null) !== (existing.expiryDate?.getTime() ?? null);
-
-    if (issueDate && expiryDate && expiryDate < issueDate) {
-      throw new BadRequestException(
-        "Expiry date must be the same as or later than the issue date.",
-      );
-    }
-
-    const data: Prisma.CoaDocumentUpdateInput = {};
-    if (dto.documentName != null) data.documentName = dto.documentName.trim();
-    if (dto.documentNo !== undefined) data.documentNo = dto.documentNo?.trim() || null;
-    if (dto.issueDate !== undefined) data.issueDate = issueDate;
-    if (dto.expiryDate !== undefined) data.expiryDate = expiryDate;
-    if (issueDateChanged || expiryDateChanged) data.status = CoaStatus.PENDING;
+    await this.findOne(rawMaterialId, coaId);
 
     return this.prisma.$transaction(async (tx) => {
-      const updatedCoa = await tx.coaDocument.update({
-        where: { id: existing.id },
-        data,
-      });
+      await this.lockRawMaterial(tx, rawMaterialId);
+      const existing = await this.lockCoa(tx, rawMaterialId, coaId);
+      const issueDate =
+        dto.issueDate === undefined
+          ? existing.issueDate
+          : dto.issueDate === null
+            ? null
+            : new Date(dto.issueDate);
+      const expiryDate =
+        dto.expiryDate === undefined
+          ? existing.expiryDate
+          : dto.expiryDate === null
+            ? null
+            : new Date(dto.expiryDate);
+      const issueDateChanged =
+        dto.issueDate !== undefined &&
+        (issueDate?.getTime() ?? null) !== (existing.issueDate?.getTime() ?? null);
+      const expiryDateChanged =
+        dto.expiryDate !== undefined &&
+        (expiryDate?.getTime() ?? null) !== (existing.expiryDate?.getTime() ?? null);
+
+      if (issueDate && expiryDate && expiryDate < issueDate) {
+        throw new BadRequestException(
+          "Expiry date must be the same as or later than the issue date.",
+        );
+      }
+
+      const data: Prisma.CoaDocumentUpdateInput = {};
+      if (dto.documentName != null) data.documentName = dto.documentName.trim();
+      if (dto.documentNo !== undefined) data.documentNo = dto.documentNo?.trim() || null;
+      if (dto.issueDate !== undefined) data.issueDate = issueDate;
+      if (dto.expiryDate !== undefined) data.expiryDate = expiryDate;
+      if (issueDateChanged || expiryDateChanged) data.status = CoaStatus.PENDING;
+
+      const updatedCoa = await tx.coaDocument.update({ where: { id: existing.id }, data });
       await this.syncRawMaterialStatus(tx, rawMaterialId);
       return updatedCoa;
     });
@@ -178,7 +179,7 @@ export class CoaService {
     coaId: string,
     file: { mimetype: string; buffer: Buffer },
   ) {
-    const coa = await this.findOne(rawMaterialId, coaId);
+    await this.findOne(rawMaterialId, coaId);
     const extensions: Record<string, string> = {
       "application/pdf": ".pdf",
       "image/png": ".png",
@@ -193,28 +194,38 @@ export class CoaService {
     const filename = `${randomUUID()}${extension}`;
     const directory = this.getUploadDirectory();
     const filePath = join(directory, filename);
-    const previousFilename = coa.fileUrl?.startsWith("local:")
-      ? coa.fileUrl.slice("local:".length)
-      : null;
-    if (previousFilename && (basename(previousFilename) !== previousFilename || previousFilename.includes(".."))) {
-      throw new BadRequestException("Stored COA attachment reference is invalid.");
-    }
     await mkdir(directory, { recursive: true });
     await writeFile(filePath, file.buffer, { flag: "wx" });
 
-    let updated;
+    let replacement: { coa: CoaDocument; previousFilename: string | null };
     try {
-      updated = await this.prisma.coaDocument.update({
-        where: { id: coa.id },
-        data: { fileUrl: `local:${filename}` },
+      replacement = await this.prisma.$transaction(async (tx) => {
+        const current = await this.lockCoa(tx, rawMaterialId, coaId);
+        const previousFilename = current.fileUrl?.startsWith("local:")
+          ? current.fileUrl.slice("local:".length)
+          : null;
+        if (
+          previousFilename &&
+          (basename(previousFilename) !== previousFilename || previousFilename.includes(".."))
+        ) {
+          throw new BadRequestException("Stored COA attachment reference is invalid.");
+        }
+
+        const updatedCoa = await tx.coaDocument.update({
+          where: { id: current.id },
+          data: { fileUrl: `local:${filename}` },
+        });
+        return { coa: updatedCoa, previousFilename };
       });
     } catch (error) {
       await rm(filePath, { force: true });
       throw error;
     }
 
-    if (previousFilename) await rm(join(directory, previousFilename), { force: true });
-    return updated;
+    if (replacement.previousFilename) {
+      await rm(join(directory, replacement.previousFilename), { force: true });
+    }
+    return replacement.coa;
   }
 
   async getFileForDownload(rawMaterialId: string, coaId: string) {
@@ -240,19 +251,25 @@ export class CoaService {
       throw new NotFoundException("COA file not found.");
     }
 
-    return { path, extension };
+    const safeDocumentName = (coa.documentName || "coa-document")
+      .normalize("NFC")
+      // eslint-disable-next-line no-control-regex -- Remove control characters from the downloaded filename.
+      .replace(/[\\/:\u0000-\u001f\u007f]/g, "_")
+      .trim()
+      .slice(0, 120) || "coa-document";
+
+    return { path, extension, downloadName: `${safeDocumentName}${extension}` };
   }
 
   async remove(
     rawMaterialId: string,
     coaId: string,
   ) {
-    const coa = await this.findOne(
-      rawMaterialId,
-      coaId,
-    );
+    await this.findOne(rawMaterialId, coaId);
 
-    const result = await this.prisma.$transaction(async (tx) => {
+    const deleted = await this.prisma.$transaction(async (tx) => {
+      await this.lockRawMaterial(tx, rawMaterialId);
+      const coa = await this.lockCoa(tx, rawMaterialId, coaId);
       await tx.coaDocument.delete({
         where: {
           id: coa.id,
@@ -262,19 +279,58 @@ export class CoaService {
       await this.syncRawMaterialStatus(tx, rawMaterialId);
 
       return {
-        success: true,
-        message: "COA deleted successfully",
+        result: {
+          success: true,
+          message: "COA deleted successfully",
+        },
+        fileUrl: coa.fileUrl,
       };
     });
 
-    if (coa.fileUrl?.startsWith("local:")) {
-      const filename = coa.fileUrl.slice("local:".length);
+    if (deleted.fileUrl?.startsWith("local:")) {
+      const filename = deleted.fileUrl.slice("local:".length);
       if (basename(filename) === filename && !filename.includes("..")) {
         await rm(join(this.getUploadDirectory(), filename), { force: true });
       }
     }
 
-    return result;
+    return deleted.result;
+  }
+
+  private async lockCoa(
+    tx: Prisma.TransactionClient,
+    rawMaterialId: string,
+    coaId: string,
+  ): Promise<CoaDocument> {
+    await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id"
+      FROM "CoaDocument"
+      WHERE "id" = ${coaId} AND "rawMaterialId" = ${rawMaterialId}
+      FOR UPDATE
+    `;
+
+    const coa = await tx.coaDocument.findFirst({
+      where: { id: coaId, rawMaterialId },
+    });
+    if (!coa) {
+      throw new NotFoundException("COA document not found.");
+    }
+    return coa;
+  }
+
+  private async lockRawMaterial(
+    tx: Prisma.TransactionClient,
+    rawMaterialId: string,
+  ): Promise<void> {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id"
+      FROM "RawMaterial"
+      WHERE "id" = ${rawMaterialId} AND "archivedAt" IS NULL
+      FOR UPDATE
+    `;
+    if (rows.length === 0) {
+      throw new NotFoundException("Raw material not found.");
+    }
   }
 
   private hasExpectedSignature(mimeType: string, buffer: Buffer) {

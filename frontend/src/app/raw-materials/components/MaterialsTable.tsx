@@ -12,6 +12,7 @@ interface MaterialsTableProps {
   loading: boolean;
   error: string;
   onArchived?: (id: string) => void;
+  onRetry?: () => void;
   canWrite: boolean;
   isAdmin: boolean;
 }
@@ -95,6 +96,7 @@ export default function MaterialsTable({
   loading,
   error,
   onArchived,
+  onRetry,
   canWrite,
   isAdmin,
 }: MaterialsTableProps) {
@@ -134,7 +136,7 @@ export default function MaterialsTable({
       <section className="rounded-2xl border border-zinc-800 bg-zinc-900/80 shadow-xl">
         <div className="flex min-h-[320px] items-center justify-center">
           <div className="flex flex-col items-center gap-4">
-            <div className="h-8 w-8 animate-spin rounded-full border-2 border-zinc-700 border-t-amber-400" />
+            <div className="h-8 w-8 motion-safe:animate-spin rounded-full border-2 border-zinc-700 border-t-amber-400" />
 
             <p className="text-sm text-zinc-400">
               Loading raw materials...
@@ -161,6 +163,16 @@ export default function MaterialsTable({
             <p className="mt-2 text-sm leading-6 text-zinc-500">
               {error}
             </p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                aria-label="Retry loading raw materials"
+                className="mt-5 rounded-lg border border-zinc-700 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:border-amber-500 hover:text-amber-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              >
+                Try again
+              </button>
+            )}
           </div>
         </div>
       </section>

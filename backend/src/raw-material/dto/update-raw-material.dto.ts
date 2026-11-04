@@ -2,6 +2,7 @@ import {
   IsNotEmpty,
   IsNumber,
   IsString,
+  MaxLength,
   Min,
   ValidateIf,
 } from "class-validator";
@@ -44,4 +45,10 @@ export class UpdateRawMaterialDto {
   @IsString()
   @IsNotEmpty()
   unit?: string;
+
+  @ValidateIf(isProvided)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  adjustmentReason?: string;
 }

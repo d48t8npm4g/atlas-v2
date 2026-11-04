@@ -385,12 +385,18 @@ export class AuthService {
         key: { in: bucketKeys },
         lockedUntil: { gt: now },
       },
-      select: { key: true },
+      select: { lockedUntil: true },
     });
 
     if (lockedBuckets.length > 0) {
+      const lockExpiresAt = Math.max(
+        ...lockedBuckets.map((bucket) => bucket.lockedUntil?.getTime() ?? now.getTime()),
+      );
       throw new HttpException(
-        'Too many login attempts. Try again later.',
+        {
+          message: 'Too many login attempts. Try again later.',
+          retryAfterSeconds: Math.max(1, Math.ceil((lockExpiresAt - now.getTime()) / 1000)),
+        },
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }

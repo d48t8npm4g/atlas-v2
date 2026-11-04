@@ -224,7 +224,7 @@ export async function createRawMaterial(
 
 export async function updateRawMaterial(
   id: string,
-  data: Omit<RawMaterial, "id">,
+  data: Omit<RawMaterial, "id"> & { adjustmentReason?: string },
 ): Promise<RawMaterial> {
   const response = await apiFetch(`${API_URL}/${id}`, {
     method: "PUT",

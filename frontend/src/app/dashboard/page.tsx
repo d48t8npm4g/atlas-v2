@@ -163,12 +163,14 @@ export default function DashboardPage() {
   const [dashboardStats, setDashboardStats] = useState<DashboardStats | null>(null);
   const [statsError, setStatsError] = useState<string | null>(null);
   const [statsLoading, setStatsLoading] = useState(true);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const [productionSummary, setProductionSummary] =
     useState<ProductionDashboardResponse["summary"] | null>(null);
   const [recentBatches, setRecentBatches] = useState<ProductionBatch[]>([]);
   const [completedBatches, setCompletedBatches] = useState<ProductionBatch[]>([]);
   const [periodDays, setPeriodDays] = useState<7 | 30 | 90>(7);
+  const [periodChanging, setPeriodChanging] = useState(false);
   const [productionError, setProductionError] = useState<string | null>(null);
   const [productionLoading, setProductionLoading] = useState(true);
   const [productionExporting, setProductionExporting] = useState(false);
@@ -210,7 +212,7 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [refreshKey]);
 
   useEffect(() => {
     let active = true;
@@ -263,6 +265,7 @@ export default function DashboardPage() {
       } finally {
         if (active) {
           setProductionLoading(false);
+          setPeriodChanging(false);
         }
       }
     }
@@ -272,7 +275,13 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [periodDays]);
+  }, [periodDays, refreshKey]);
+
+  const dashboardRefreshing = statsLoading || productionLoading;
+  const showInitialStatsLoading = statsLoading && !dashboardStats;
+  const statsUnknown = showInitialStatsLoading || Boolean(statsError);
+  const showProductionLoading =
+    productionLoading && (!productionSummary || periodChanging);
 
   const totalMaterials = dashboardStats?.totalMaterials ?? 0;
   const lowStock = dashboardStats?.lowStock ?? 0;
@@ -396,6 +405,16 @@ export default function DashboardPage() {
             0,
           )
         : dayBatches.length;
+      const fullStartLabel = bucketStart.toLocaleDateString("tr-TR", {
+        day: "2-digit",
+        month: "long",
+        year: "numeric",
+      });
+      const fullEndLabel = bucketEnd.toLocaleDateString("tr-TR", {
+        day: "2-digit",
+        month: "long",
+        year: "numeric",
+      });
 
       return {
         key: dayKey(bucketStart),
@@ -406,6 +425,10 @@ export default function DashboardPage() {
               : bucketStart.toLocaleDateString("tr-TR", { day: "2-digit", month: "short" })
             : "",
         value,
+        accessibleLabel:
+          bucketDays.length > 1
+            ? `${fullStartLabel} – ${fullEndLabel}`
+            : fullStartLabel,
       };
     });
 
@@ -439,10 +462,37 @@ export default function DashboardPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setRefreshKey((current) => current + 1)}
+            disabled={dashboardRefreshing}
+            aria-busy={dashboardRefreshing}
+            className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 transition hover:border-zinc-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <svg
+              aria-hidden="true"
+              className={dashboardRefreshing ? "motion-safe:animate-spin" : ""}
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path d="M20 7v5h-5" />
+              <path d="M4.9 9A8 8 0 0 1 19 7l1 5M4 12v5h5" />
+              <path d="M5 17a8 8 0 0 0 14.1-2" />
+            </svg>
+            <span aria-live="polite">
+              {dashboardRefreshing ? "Refreshing…" : "Refresh data"}
+            </span>
+          </button>
           <div className="flex items-center gap-2 rounded-full border border-zinc-800 bg-zinc-900/70 px-4 py-2 text-xs text-zinc-400">
-            <StatusDot status={productionError || statsError ? "warning" : "good"} />
-            {productionError || statsError
+            <StatusDot status={dashboardRefreshing || productionError || statsError ? "warning" : "good"} />
+            {dashboardRefreshing
+              ? "Refreshing dashboard data"
+              : productionError || statsError
               ? "Some data could not be loaded"
               : "Data loaded"}
           </div>
@@ -465,7 +515,7 @@ export default function DashboardPage() {
             </div>
           </div>
           <div className="mt-6">
-            {productionLoading ? (
+            {showProductionLoading ? (
               <p className="text-3xl font-semibold tracking-tight">...</p>
             ) : productionError ? (
               <p className="text-sm text-red-400">Could not load production data.</p>
@@ -511,7 +561,7 @@ export default function DashboardPage() {
             </div>
           </div>
           <div className="mt-6">
-            {productionLoading ? (
+            {showProductionLoading ? (
               <p className="text-3xl font-semibold tracking-tight">...</p>
             ) : productionError ? (
               <p className="text-sm text-red-400">Could not load production data.</p>
@@ -543,7 +593,7 @@ export default function DashboardPage() {
             </div>
           </div>
           <div className="mt-6">
-            {statsLoading ? (
+            {showInitialStatsLoading ? (
               <p className="text-3xl font-semibold tracking-tight">...</p>
             ) : statsError ? (
               <p className="text-sm text-red-400">Could not load inventory data.</p>
@@ -569,7 +619,7 @@ export default function DashboardPage() {
             </div>
           </div>
           <div className="mt-6">
-            {statsLoading ? (
+            {showInitialStatsLoading ? (
               <p className="text-3xl font-semibold tracking-tight">...</p>
             ) : statsError ? (
               <p className="text-sm text-red-400">Could not load inventory data.</p>
@@ -601,7 +651,10 @@ export default function DashboardPage() {
               <select
                 id="dashboard-period"
                 value={periodDays}
-                onChange={(event) => setPeriodDays(Number(event.target.value) as 7 | 30 | 90)}
+                onChange={(event) => {
+                  setPeriodChanging(true);
+                  setPeriodDays(Number(event.target.value) as 7 | 30 | 90);
+                }}
                 className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500"
               >
                 <option value={7}>Last 7 days</option>
@@ -628,7 +681,7 @@ export default function DashboardPage() {
           {productionExportError && <p role="alert" className="border-b border-zinc-800 px-6 py-2 text-xs text-red-400">{productionExportError}</p>}
 
           <div className="p-6">
-            {productionLoading ? (
+            {showProductionLoading ? (
               <p className="py-16 text-center text-sm text-zinc-500">
                 Loading production performance...
               </p>
@@ -657,7 +710,7 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
-                <div className="relative h-64">
+                <div aria-hidden="true" className="relative h-64">
                   <div className="absolute inset-0 flex flex-col justify-between">
                     {[100, 75, 50, 25, 0].map((value) => (
                       <div key={value} className="flex items-center gap-3">
@@ -705,6 +758,33 @@ export default function DashboardPage() {
                     ))}
                   </div>
                 </div>
+
+                <table className="sr-only">
+                  <caption>
+                    Production performance for the last {periodDays} days, by date.
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Period</th>
+                      <th scope="col">
+                        {periodPerformance.useQuantity
+                          ? `Output (${periodPerformance.unit})`
+                          : "Completed batches"}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {periodPerformance.points.map((point) => (
+                      <tr key={point.key}>
+                        <th scope="row">{point.accessibleLabel}</th>
+                        <td>
+                          {point.value.toLocaleString("tr-TR")}
+                          {periodPerformance.useQuantity ? ` ${periodPerformance.unit}` : ""}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </>
             )}
           </div>
@@ -726,11 +806,11 @@ export default function DashboardPage() {
           <div className="space-y-3 p-6">
             <div className="rounded-lg border border-amber-500/10 bg-amber-500/[0.04] p-4">
               <div className="flex gap-3">
-                <StatusDot status={lowStock > 0 ? "warning" : "good"} />
+                <StatusDot status={statsUnknown || lowStock > 0 ? "warning" : "good"} />
                 <div>
                   <p className="text-sm font-medium text-zinc-200">Inventory status</p>
                   <p className="mt-1 text-xs leading-5 text-zinc-500">
-                    {statsLoading
+                    {showInitialStatsLoading
                       ? "Loading inventory status..."
                       : statsError
                         ? "Inventory status could not be loaded."
@@ -744,11 +824,11 @@ export default function DashboardPage() {
 
             <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
               <div className="flex gap-3">
-                <StatusDot status={pendingAnalysis > 0 ? "warning" : "good"} />
+                <StatusDot status={statsUnknown || pendingAnalysis > 0 ? "warning" : "good"} />
                 <div>
                   <p className="text-sm font-medium text-zinc-200">Analysis status</p>
                   <p className="mt-1 text-xs leading-5 text-zinc-500">
-                    {statsLoading
+                    {showInitialStatsLoading
                       ? "Loading..."
                       : statsError
                         ? "Analysis status could not be loaded."
@@ -760,11 +840,11 @@ export default function DashboardPage() {
 
             <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
               <div className="flex gap-3">
-                <StatusDot status={coaMissing > 0 ? "warning" : "good"} />
+                <StatusDot status={statsUnknown || coaMissing > 0 ? "warning" : "good"} />
                 <div>
                   <p className="text-sm font-medium text-zinc-200">COA status</p>
                   <p className="mt-1 text-xs leading-5 text-zinc-500">
-                    {statsLoading
+                    {showInitialStatsLoading
                       ? "Loading..."
                       : statsError
                         ? "COA status could not be loaded."
@@ -798,7 +878,7 @@ export default function DashboardPage() {
             {[
               [
                 "Production",
-                productionLoading
+                showProductionLoading
                   ? "Loading..."
                   : productionError
                     ? "Unavailable"
@@ -813,7 +893,7 @@ export default function DashboardPage() {
               ],
               [
                 "Quality",
-                statsLoading
+                showInitialStatsLoading
                   ? "Loading..."
                   : statsError
                     ? "Unavailable"
@@ -824,7 +904,7 @@ export default function DashboardPage() {
               ],
               [
                 "Warehouse",
-                statsLoading
+                showInitialStatsLoading
                   ? "Loading..."
                   : statsError
                     ? "Unavailable"
@@ -835,7 +915,7 @@ export default function DashboardPage() {
               ],
               [
                 "Traceability",
-                productionLoading || statsLoading
+                showProductionLoading || showInitialStatsLoading
                   ? "Checking lot links..."
                   : productionError || statsError
                     ? "Unavailable"
@@ -868,7 +948,7 @@ export default function DashboardPage() {
             </Link>
           </div>
 
-          {productionLoading ? (
+          {showProductionLoading ? (
             <p className="px-6 py-10 text-sm text-zinc-500">
               Loading recent production...
             </p>
@@ -931,9 +1011,11 @@ export default function DashboardPage() {
             <p className="mt-1 text-sm text-zinc-500">Items requiring operational attention</p>
           </div>
           <span className="rounded-full bg-red-500/10 px-3 py-1 text-xs font-medium text-red-400">
-            {statsLoading
+            {showInitialStatsLoading
               ? "..."
-              : `${Number(lowStock > 0) + Number(coaMissing > 0) + Number(expiredCoa > 0) + Number(expiringCoa > 0) + Number(missingExpiryCoa > 0)} alert types`}
+              : statsError
+                ? "Unavailable"
+                : `${Number(lowStock > 0) + Number(coaMissing > 0) + Number(expiredCoa > 0) + Number(expiringCoa > 0) + Number(missingExpiryCoa > 0)} alert types`}
           </span>
         </div>
 
@@ -942,11 +1024,11 @@ export default function DashboardPage() {
             href="/warehouse?lowStock=true"
             className="flex items-center gap-4 p-5 transition hover:bg-zinc-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
           >
-            <StatusDot status={lowStock > 0 ? "warning" : "good"} />
+            <StatusDot status={statsUnknown || lowStock > 0 ? "warning" : "good"} />
             <div>
               <p className="text-sm font-medium text-zinc-200">Materials below threshold</p>
               <p className="mt-1 text-xs text-zinc-600">
-                {statsLoading
+                {showInitialStatsLoading
                   ? "Loading..."
                   : statsError
                     ? "Could not load stock alerts."
@@ -960,11 +1042,11 @@ export default function DashboardPage() {
             href="/quality?coaStatus=PENDING"
             className="flex items-center gap-4 p-5 transition hover:bg-zinc-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
           >
-            <StatusDot status={coaMissing > 0 ? "warning" : "good"} />
+            <StatusDot status={statsUnknown || coaMissing > 0 ? "warning" : "good"} />
             <div>
               <p className="text-sm font-medium text-zinc-200">Pending COA</p>
               <p className="mt-1 text-xs text-zinc-600">
-                {statsLoading
+                {showInitialStatsLoading
                   ? "Loading..."
                   : statsError
                     ? "Could not load COA alerts."
@@ -978,11 +1060,11 @@ export default function DashboardPage() {
             href="/quality?coaExpiry=EXPIRED"
             className="flex items-center gap-4 border-t-0 p-5 transition hover:bg-zinc-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 md:border-t md:border-zinc-800"
           >
-            <StatusDot status={expiredCoa > 0 ? "critical" : "good"} />
+            <StatusDot status={statsUnknown ? "warning" : expiredCoa > 0 ? "critical" : "good"} />
             <div>
               <p className="text-sm font-medium text-zinc-200">Expired COA</p>
               <p className="mt-1 text-xs text-zinc-600">
-                {statsLoading
+                {showInitialStatsLoading
                   ? "Loading..."
                   : statsError
                     ? "Could not load COA alerts."
@@ -996,11 +1078,11 @@ export default function DashboardPage() {
             href="/quality?coaExpiry=EXPIRING_SOON"
             className="flex items-center gap-4 border-t-0 p-5 transition hover:bg-zinc-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 md:border-t md:border-zinc-800"
           >
-            <StatusDot status={expiringCoa > 0 ? "warning" : "good"} />
+            <StatusDot status={statsUnknown || expiringCoa > 0 ? "warning" : "good"} />
             <div>
               <p className="text-sm font-medium text-zinc-200">COA expiring soon</p>
               <p className="mt-1 text-xs text-zinc-600">
-                {statsLoading
+                {showInitialStatsLoading
                   ? "Loading..."
                   : statsError
                     ? "Could not load COA alerts."
@@ -1014,11 +1096,11 @@ export default function DashboardPage() {
             href="/quality?coaExpiry=MISSING_EXPIRY"
             className="flex items-center gap-4 border-t-0 p-5 transition hover:bg-zinc-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 md:border-t md:border-zinc-800"
           >
-            <StatusDot status={missingExpiryCoa > 0 ? "warning" : "good"} />
+            <StatusDot status={statsUnknown || missingExpiryCoa > 0 ? "warning" : "good"} />
             <div>
               <p className="text-sm font-medium text-zinc-200">COA expiry date missing</p>
               <p className="mt-1 text-xs text-zinc-600">
-                {statsLoading
+                {showInitialStatsLoading
                   ? "Loading..."
                   : statsError
                     ? "Could not load COA alerts."
