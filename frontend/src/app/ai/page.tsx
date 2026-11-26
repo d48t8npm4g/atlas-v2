@@ -16,13 +16,14 @@ export default function AiAssistantPage() {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
 
     async function loadStats() {
       try {
         setLoading(true);
         setError(null);
 
-        const result = await getRawMaterialDashboardStats();
+        const result = await getRawMaterialDashboardStats(controller.signal);
 
         if (cancelled) {
           return;
@@ -51,6 +52,7 @@ export default function AiAssistantPage() {
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [reloadKey]);
 

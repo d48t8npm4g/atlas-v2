@@ -51,6 +51,7 @@ services:
       NODE_ENV: production
       DATABASE_URL: ${DATABASE_URL_DOCKER:?Set DATABASE_URL_DOCKER in backend/.env}
       COA_UPLOAD_DIR: /app/uploads/coa
+      PURCHASE_INVOICE_UPLOAD_DIR: /app/uploads/purchase-invoices
     depends_on:
       postgres:
         condition: service_healthy
@@ -60,6 +61,7 @@ services:
       - "127.0.0.1:3001:3001"
     volumes:
       - atlas_coa_data:/app/uploads/coa
+      - atlas_purchase_invoice_data:/app/uploads/purchase-invoices
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 10s
@@ -72,3 +74,4 @@ volumes:
     external: true
     name: ${ATLAS_POSTGRES_DATA_VOLUME:-atlas_postgres_data}
   atlas_coa_data:
+  atlas_purchase_invoice_data:

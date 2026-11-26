@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import StatusBadge from "./StatusBadge";
 import { RawMaterial } from "../types";
@@ -103,8 +103,12 @@ export default function MaterialsTable({
   const [deletingId, setDeletingId] =
     useState<string | null>(null);
   const [archiveError, setArchiveError] = useState("");
+  const [archiveNotice, setArchiveNotice] = useState("");
+  const archiveInFlightRef = useRef(false);
 
   async function handleDelete(material: RawMaterial) {
+    if (archiveInFlightRef.current) return;
+
     const confirmed = window.confirm(
       `Archive "${material.name}" (${material.lotNo})? Its quality and stock history will be kept.`,
     );
@@ -114,11 +118,14 @@ export default function MaterialsTable({
     }
 
     try {
+      archiveInFlightRef.current = true;
       setArchiveError("");
+      setArchiveNotice("");
       setDeletingId(material.id);
 
       await archiveRawMaterial(material.id);
 
+      setArchiveNotice(`${material.name} (${material.lotNo}) was archived.`);
       onArchived?.(material.id);
     } catch (err) {
       setArchiveError(
@@ -128,6 +135,7 @@ export default function MaterialsTable({
       );
     } finally {
       setDeletingId(null);
+      archiveInFlightRef.current = false;
     }
   }
 
@@ -215,6 +223,16 @@ export default function MaterialsTable({
           </Link>}
         </div>
       </div>
+
+      {archiveNotice && (
+        <p
+          role="status"
+          aria-live="polite"
+          className="border-b border-emerald-500/20 bg-emerald-500/5 px-6 py-3 text-sm text-emerald-300"
+        >
+          {archiveNotice}
+        </p>
+      )}
 
       {archiveError && (
         <p
@@ -416,9 +434,7 @@ export default function MaterialsTable({
                         onClick={() =>
                           handleDelete(material)
                         }
-                        disabled={
-                          deletingId === material.id
-                        }
+                        disabled={deletingId !== null}
                         title="Archive raw material"
                         className="rounded-lg border border-red-900/50 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-red-400 transition hover:border-red-500 hover:bg-red-500/10 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-40"
                       >
@@ -505,7 +521,7 @@ export default function MaterialsTable({
                   <button
                     type="button"
                     onClick={() => void handleDelete(material)}
-                    disabled={deletingId === material.id}
+                    disabled={deletingId !== null}
                     aria-label={`Archive ${material.lotNo}`}
                     className="flex-1 rounded-lg border border-red-900/50 bg-zinc-900 px-3 py-2 text-xs font-medium text-red-300 transition hover:border-red-500 hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
                   >

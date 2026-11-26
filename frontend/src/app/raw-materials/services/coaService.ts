@@ -1,4 +1,10 @@
-import { API_BASE_URL, apiFetch } from "@/lib/api";
+import {
+  API_BASE_URL,
+  apiFetch,
+  assertApiSuccess,
+  readApiResponse,
+} from "@/lib/api";
+import { isPaginatedData, type PaginatedData } from "@/lib/pagination";
 
 export interface CoaDocument {
   id: string;
@@ -28,56 +34,108 @@ export interface UpdateCoaData {
   expiryDate?: string | null;
 }
 
+const COA_STATUSES = new Set<CoaDocument["status"]>([
+  "PENDING",
+  "APPROVED",
+  "REJECTED",
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isCoaDocument(value: unknown): value is CoaDocument {
+  if (!isRecord(value)) return false;
+
+  return (
+    typeof value.id === "string" &&
+    value.id.trim().length > 0 &&
+    typeof value.rawMaterialId === "string" &&
+    value.rawMaterialId.trim().length > 0 &&
+    typeof value.documentName === "string" &&
+    value.documentName.trim().length > 0 &&
+    isNullableString(value.documentNo) &&
+    isNullableString(value.fileUrl) &&
+    isNullableString(value.issueDate) &&
+    (value.issueDate === null ||
+      Number.isFinite(Date.parse(value.issueDate))) &&
+    isNullableString(value.expiryDate) &&
+    (value.expiryDate === null ||
+      Number.isFinite(Date.parse(value.expiryDate))) &&
+    typeof value.status === "string" &&
+    COA_STATUSES.has(value.status as CoaDocument["status"]) &&
+    typeof value.createdAt === "string" &&
+    Number.isFinite(Date.parse(value.createdAt)) &&
+    typeof value.updatedAt === "string" &&
+    Number.isFinite(Date.parse(value.updatedAt))
+  );
+}
+
+function isCoaDocumentsPage(
+  value: unknown,
+): value is PaginatedData<CoaDocument> {
+  if (!isPaginatedData(value)) return false;
+  const ids = new Set<string>();
+  return value.data.every((document) => {
+    if (!isCoaDocument(document) || ids.has(document.id)) return false;
+    ids.add(document.id);
+    return true;
+  });
+}
+
+async function readCoaDocument(
+  response: Response,
+  operation: string,
+): Promise<CoaDocument> {
+  return readApiResponse(response, operation, isCoaDocument);
+}
+
+function coaUrl(rawMaterialId: string, coaId?: string) {
+  const materialPath = encodeURIComponent(rawMaterialId);
+  return coaId === undefined
+    ? `${API_BASE_URL}/raw-materials/${materialPath}/coa`
+    : `${API_BASE_URL}/raw-materials/${materialPath}/coa/${encodeURIComponent(coaId)}`;
+}
+
 export async function getCoas(
   rawMaterialId: string,
-): Promise<CoaDocument[]> {
+  page = 1,
+  limit = 25,
+  signal?: AbortSignal,
+): Promise<PaginatedData<CoaDocument>> {
+  const query = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+  });
   const response = await apiFetch(
-    `${API_BASE_URL}/raw-materials/${rawMaterialId}/coa`,
+    `${coaUrl(rawMaterialId)}?${query.toString()}`,
     {
       method: "GET",
       cache: "no-store",
+      signal,
     },
   );
 
-  if (!response.ok) {
-    throw new Error(
-      `COA documents could not be loaded. HTTP ${response.status}`,
-    );
-  }
-
-  const result = await response.json();
-
-  if (!Array.isArray(result)) {
-    throw new Error("Invalid COA response format.");
-  }
-
-  return result;
+  return readApiResponse(response, "Get COA documents", isCoaDocumentsPage);
 }
 
 export async function createCoa(
   rawMaterialId: string,
   data: CreateCoaData,
 ): Promise<CoaDocument> {
-  const response = await apiFetch(
-    `${API_BASE_URL}/raw-materials/${rawMaterialId}/coa`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(data),
+  const response = await apiFetch(coaUrl(rawMaterialId), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
     },
-  );
+    body: JSON.stringify(data),
+  });
 
-  if (!response.ok) {
-    const text = await response.text();
-
-    throw new Error(
-      `COA could not be created. HTTP ${response.status}: ${text}`,
-    );
-  }
-
-  return response.json();
+  return readCoaDocument(response, "Create COA");
 }
 
 export async function updateCoa(
@@ -85,21 +143,13 @@ export async function updateCoa(
   coaId: string,
   data: UpdateCoaData,
 ): Promise<CoaDocument> {
-  const response = await apiFetch(
-    `${API_BASE_URL}/raw-materials/${rawMaterialId}/coa/${coaId}`,
-    {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    },
-  );
+  const response = await apiFetch(coaUrl(rawMaterialId, coaId), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
 
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`COA details could not be updated. HTTP ${response.status}: ${text}`);
-  }
-
-  return response.json();
+  return readCoaDocument(response, "Update COA details");
 }
 
 export async function uploadCoaFile(
@@ -110,22 +160,12 @@ export async function uploadCoaFile(
   const body = new FormData();
   body.append("file", file);
 
-  const response = await apiFetch(
-    `${API_BASE_URL}/raw-materials/${rawMaterialId}/coa/${coaId}/file`,
-    { method: "POST", body },
-  );
+  const response = await apiFetch(`${coaUrl(rawMaterialId, coaId)}/file`, {
+    method: "POST",
+    body,
+  });
 
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null) as
-      | { message?: string | string[] }
-      | null;
-    const message = Array.isArray(payload?.message)
-      ? payload.message.join(" ")
-      : payload?.message;
-    throw new Error(message || "COA file could not be uploaded.");
-  }
-
-  return response.json();
+  return readCoaDocument(response, "Upload COA file");
 }
 
 export async function updateCoaStatus(
@@ -133,44 +173,24 @@ export async function updateCoaStatus(
   coaId: string,
   status: "PENDING" | "APPROVED" | "REJECTED",
 ): Promise<CoaDocument> {
-  const response = await apiFetch(
-    `${API_BASE_URL}/raw-materials/${rawMaterialId}/coa/${coaId}/status`,
-    {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ status }),
+  const response = await apiFetch(`${coaUrl(rawMaterialId, coaId)}/status`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
     },
-  );
+    body: JSON.stringify({ status }),
+  });
 
-  if (!response.ok) {
-    const text = await response.text();
-
-    throw new Error(
-      `COA status could not be updated. HTTP ${response.status}: ${text}`,
-    );
-  }
-
-  return response.json();
+  return readCoaDocument(response, "Update COA status");
 }
 
 export async function deleteCoa(
   rawMaterialId: string,
   coaId: string,
 ): Promise<void> {
-  const response = await apiFetch(
-    `${API_BASE_URL}/raw-materials/${rawMaterialId}/coa/${coaId}`,
-    {
-      method: "DELETE",
-    },
-  );
+  const response = await apiFetch(coaUrl(rawMaterialId, coaId), {
+    method: "DELETE",
+  });
 
-  if (!response.ok) {
-    const text = await response.text();
-
-    throw new Error(
-      `COA could not be deleted. HTTP ${response.status}: ${text}`,
-    );
-  }
+  await assertApiSuccess(response, "Delete COA");
 }

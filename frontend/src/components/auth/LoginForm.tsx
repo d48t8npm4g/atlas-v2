@@ -2,46 +2,65 @@
 
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { type FormEvent, useEffect, useState } from "react";
-import { API_BASE_URL, apiFetch } from "@/lib/api";
-
-type ApiError = {
-  message?: string | string[];
-  retryAfterSeconds?: number;
-};
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import {
+  API_BASE_URL,
+  AUTH_REQUEST_TIMEOUT_MS,
+  apiFetch,
+  createApiRequestTimeout,
+  parseApiErrorResponse,
+} from "@/lib/api";
+import { isAuthSession } from "@/lib/authSession";
+import { getSafeReturnTo } from "@/lib/auth-return-to.mjs";
 
 type BackendStatus = "checking" | "connected" | "unavailable";
+const MAX_LOGIN_LOCK_SECONDS = 15 * 60;
 
-function getErrorMessage(payload: ApiError): string {
+function isHealthyAtlasResponse(value: unknown): value is {
+  application: "Atlas Factory OS";
+  status: "ok";
+  database: "connected";
+} {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    "application" in value &&
+    value.application === "Atlas Factory OS" &&
+    "status" in value &&
+    value.status === "ok" &&
+    "database" in value &&
+    value.database === "connected"
+  );
+}
+
+function getRetryAfterHeaderSeconds(headerValue: string | null): number | null {
+  if (!headerValue) return null;
+
+  const trimmedValue = headerValue.trim();
+  if (/^\d+$/.test(trimmedValue)) {
+    const seconds = Number(trimmedValue);
+    return Number.isSafeInteger(seconds) ? seconds : null;
+  }
+
+  const retryAt = Date.parse(trimmedValue);
+  return Number.isNaN(retryAt)
+    ? null
+    : Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
+}
+
+function getErrorMessage(
+  payload: Awaited<ReturnType<typeof parseApiErrorResponse>>,
+): string {
   if (Array.isArray(payload.message)) {
     return payload.message.join(" ");
   }
 
   if (payload.message === "Invalid credentials") {
-    return "E-posta veya şifre hatalı.";
+    return "Invalid email or password.";
   }
 
-  return payload.message ?? "Giriş yapılamadı. Bilgilerinizi kontrol edin.";
-}
-
-function getSafeReturnTo(requestedRoute: string | null): string {
-  if (
-    !requestedRoute ||
-    !requestedRoute.startsWith("/") ||
-    requestedRoute.startsWith("//") ||
-    requestedRoute.includes("\\") ||
-    /[\u0000-\u001f\u007f]/.test(requestedRoute)
-  ) {
-    return "/dashboard";
-  }
-
-  try {
-    const destination = new URL(requestedRoute, window.location.origin);
-    if (destination.origin !== window.location.origin) return "/dashboard";
-    return `${destination.pathname}${destination.search}${destination.hash}`;
-  } catch {
-    return "/dashboard";
-  }
+  return payload.message ?? "Sign-in failed. Check your details and try again.";
 }
 
 export default function LoginForm() {
@@ -51,18 +70,31 @@ export default function LoginForm() {
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [retryAfterSeconds, setRetryAfterSeconds] = useState(0);
+  const [retryDeadlineMs, setRetryDeadlineMs] = useState<number | null>(null);
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
   const [healthCheckAttempt, setHealthCheckAttempt] = useState(0);
+  const submitInFlight = useRef(false);
 
   useEffect(() => {
-    if (retryAfterSeconds <= 0) return;
+    if (retryDeadlineMs === null) return;
 
-    const countdown = window.setInterval(() => {
-      setRetryAfterSeconds((remaining) => Math.max(0, remaining - 1));
-    }, 1000);
+    const updateRemainingTime = () => {
+      const remaining = Math.max(
+        0,
+        Math.ceil((retryDeadlineMs - window.performance.now()) / 1000),
+      );
+      setRetryAfterSeconds(remaining);
+      if (remaining === 0) setRetryDeadlineMs(null);
+    };
 
-    return () => window.clearInterval(countdown);
-  }, [retryAfterSeconds]);
+    updateRemainingTime();
+    const countdown = window.setInterval(updateRemainingTime, 1000);
+    document.addEventListener("visibilitychange", updateRemainingTime);
+    return () => {
+      window.clearInterval(countdown);
+      document.removeEventListener("visibilitychange", updateRemainingTime);
+    };
+  }, [retryDeadlineMs]);
 
   useEffect(() => {
     const currentUrl = new URL(window.location.href);
@@ -94,13 +126,11 @@ export default function LoginForm() {
       signal: controller.signal,
     })
       .then(async (response) => {
-        const health = (await response.json().catch(() => ({}))) as {
-          database?: string;
-        };
+        const health: unknown = await response.json().catch(() => null);
 
         if (active && !controller.signal.aborted) {
           setBackendStatus(
-            response.ok && health.database === "connected"
+            response.ok && isHealthyAtlasResponse(health)
               ? "connected"
               : "unavailable",
           );
@@ -120,37 +150,67 @@ export default function LoginForm() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitInFlight.current || isSubmitting || retryAfterSeconds > 0) {
+      return;
+    }
+
+    submitInFlight.current = true;
     setError("");
     setIsSubmitting(true);
+    const requestTimeout = createApiRequestTimeout(AUTH_REQUEST_TIMEOUT_MS);
 
     try {
       const response = await apiFetch(`${API_BASE_URL}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
+        signal: requestTimeout.signal,
         body: JSON.stringify({ email: email.trim(), password }),
       });
 
       if (!response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as ApiError;
-        if (
-          response.status === 429 &&
-          typeof payload.retryAfterSeconds === "number" &&
-          Number.isFinite(payload.retryAfterSeconds)
-        ) {
-          setRetryAfterSeconds(Math.max(1, Math.ceil(payload.retryAfterSeconds)));
-          setError("Çok fazla giriş denemesi. Güvenlik için giriş geçici olarak kilitlendi.");
+        const payload = await parseApiErrorResponse(response);
+        if (response.status === 429) {
+          if (payload.rateLimitScope === "ip") {
+            setError(
+              "This network has had many failed sign-in attempts. Check your password and try again.",
+            );
+            return;
+          }
+
+          const retrySeconds =
+            payload.retryAfterSeconds ??
+            getRetryAfterHeaderSeconds(response.headers.get("Retry-After")) ??
+            MAX_LOGIN_LOCK_SECONDS;
+          const boundedRetrySeconds = Math.min(
+            retrySeconds,
+            MAX_LOGIN_LOCK_SECONDS,
+          );
+          setRetryAfterSeconds(boundedRetrySeconds);
+          setRetryDeadlineMs(
+            window.performance.now() + boundedRetrySeconds * 1000,
+          );
+          setError(
+            "Too many failed sign-in attempts for this account. Sign-in is temporarily locked for your security.",
+          );
           return;
         }
         setError(getErrorMessage(payload));
         return;
       }
 
-      const user = (await response.json()) as {
-        mustChangePassword?: boolean;
-      };
+      const payload: unknown = await response.json().catch(() => null);
+      if (!isAuthSession(payload)) {
+        await apiFetch(`${API_BASE_URL}/auth/logout`, { method: "POST" }).catch(
+          () => undefined,
+        );
+        setError(
+          "The sign-in response could not be verified. Please try again.",
+        );
+        return;
+      }
 
-      if (user.mustChangePassword) {
+      if (payload.mustChangePassword) {
         router.replace("/settings/account");
         return;
       }
@@ -158,12 +218,16 @@ export default function LoginForm() {
       const requestedRoute = new URLSearchParams(window.location.search).get(
         "returnTo",
       );
-      router.replace(getSafeReturnTo(requestedRoute));
+      router.replace(getSafeReturnTo(requestedRoute, window.location.origin));
     } catch {
       setError(
-        "Sunucuya ulaşılamadı. Backend servisinin çalıştığını kontrol edin.",
+        requestTimeout.didTimeout()
+          ? "The sign-in request timed out. Check the server connection and try again."
+          : "Could not reach the server. Check that the backend is running.",
       );
     } finally {
+      requestTimeout.clear();
+      submitInFlight.current = false;
       setIsSubmitting(false);
     }
   }
@@ -219,6 +283,7 @@ export default function LoginForm() {
         </div>
 
         <form
+          aria-busy={isSubmitting}
           className="space-y-6"
           method="post"
           onSubmit={handleSubmit}
@@ -234,7 +299,9 @@ export default function LoginForm() {
               autoComplete="username"
               className="w-full rounded-2xl border border-white/10 bg-black/30 px-5 py-4 text-white outline-none transition focus:border-blue-500"
               id="email"
+              maxLength={254}
               name="email"
+              disabled={isSubmitting}
               onChange={(event) => setEmail(event.target.value)}
               placeholder="name@company.com"
               required
@@ -262,7 +329,9 @@ export default function LoginForm() {
               autoComplete="current-password"
               className="w-full rounded-2xl border border-white/10 bg-black/30 px-5 py-4 text-white outline-none transition focus:border-blue-500"
               id="password"
+              maxLength={1024}
               name="password"
+              disabled={isSubmitting}
               onChange={(event) => setPassword(event.target.value)}
               placeholder="••••••••"
               required

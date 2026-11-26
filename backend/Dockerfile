@@ -8,7 +8,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 COPY package*.json ./
-RUN npm ci --include=dev
+RUN npm ci --include=dev --no-audit
 
 COPY . .
 RUN DATABASE_URL="postgresql://build:build@127.0.0.1:5432/atlas" npx prisma generate \
@@ -19,7 +19,7 @@ USER node
 CMD ["./node_modules/.bin/prisma", "migrate", "deploy"]
 
 FROM build AS runtime
-RUN npm prune --omit=dev \
+RUN npm prune --omit=dev --no-audit \
   && rm -rf node_modules/prisma \
     node_modules/@prisma/config \
     node_modules/@prisma/engines \
@@ -29,7 +29,7 @@ RUN npm prune --omit=dev \
     prisma src test \
   && rm -f package.json package-lock.json prisma.config.ts \
   && printf '{"type":"module"}\n' > package.json \
-  && mkdir -p /app/uploads/coa \
+  && mkdir -p /app/uploads/coa /app/uploads/purchase-invoices \
   && chown -R node:node /app/uploads
 
 USER node

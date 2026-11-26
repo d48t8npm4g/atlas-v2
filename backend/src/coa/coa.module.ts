@@ -1,13 +1,13 @@
-import { Module } from "@nestjs/common";
+import { Module } from '@nestjs/common';
 
-import { PrismaModule } from "../prisma/prisma.module.js";
-import { CoaController } from "./coa.controller.js";
-import { CoaService } from "./coa.service.js";
-import { RolesGuard } from "../auth/roles.guard.js";
+import { AuthModule } from '../auth/auth.module.js';
+import { PrismaModule } from '../prisma/prisma.module.js';
+import { CoaController } from './coa.controller.js';
+import { CoaService } from './coa.service.js';
 
 @Module({
-  imports: [PrismaModule],
+  imports: [AuthModule, PrismaModule],
   controllers: [CoaController],
-  providers: [CoaService, RolesGuard],
+  providers: [CoaService],
 })
 export class CoaModule {}

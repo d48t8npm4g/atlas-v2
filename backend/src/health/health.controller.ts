@@ -1,12 +1,8 @@
-import {
-  Controller,
-  Get,
-  ServiceUnavailableException,
-} from "@nestjs/common";
+import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 
-import { PrismaService } from "../prisma/prisma.service.js";
+import { PrismaService } from '../prisma/prisma.service.js';
 
-@Controller("health")
+@Controller('health')
 export class HealthController {
   constructor(private readonly prisma: PrismaService) {}
 
@@ -16,15 +12,15 @@ export class HealthController {
       await this.prisma.$queryRaw`SELECT 1`;
 
       return {
-        application: "Atlas Factory OS",
-        status: "ok",
-        database: "connected",
+        application: 'Atlas Factory OS',
+        status: 'ok',
+        database: 'connected',
       };
     } catch {
       throw new ServiceUnavailableException({
-        application: "Atlas Factory OS",
-        status: "unavailable",
-        database: "unavailable",
+        application: 'Atlas Factory OS',
+        status: 'unavailable',
+        database: 'unavailable',
       });
     }
   }

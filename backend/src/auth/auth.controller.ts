@@ -6,8 +6,7 @@ import {
   Param,
   Patch,
   Query,
-  DefaultValuePipe,
-  ParseIntPipe,
+  HttpException,
   Post,
   Req,
   Res,
@@ -24,6 +23,7 @@ import { AuthService } from './auth.service.js';
 import type { AuthUserResponse } from './auth.types.js';
 import { LoginDto } from './dto/login.dto.js';
 import { CurrentUser } from './current-user.decorator.js';
+import { CurrentFactoryId } from './current-factory.decorator.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
 import { Roles } from './roles.decorator.js';
 import { RolesGuard } from './roles.guard.js';
@@ -33,7 +33,22 @@ import { ChangePasswordDto } from './dto/change-password.dto.js';
 import { ResetUserPasswordDto } from './dto/reset-user-password.dto.js';
 import { RequestPasswordResetDto } from './dto/request-password-reset.dto.js';
 import { ConfirmPasswordResetDto } from './dto/confirm-password-reset.dto.js';
+import { UpdateProfileDto } from './dto/update-profile.dto.js';
 import { MailService } from '../mail/mail.service.js';
+
+function getRetryAfterSeconds(value: unknown): number | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return null;
+  }
+
+  const retryAfterSeconds = (value as Record<string, unknown>)
+    .retryAfterSeconds;
+  return typeof retryAfterSeconds === 'number' &&
+    Number.isSafeInteger(retryAfterSeconds) &&
+    retryAfterSeconds > 0
+    ? retryAfterSeconds
+    : null;
+}
 
 @Controller('auth')
 export class AuthController {
@@ -49,9 +64,19 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<AuthUserResponse> {
-    const { token, user } = await this.authService.login(dto, request.ip);
-    response.cookie(AUTH_COOKIE_NAME, token, getLoginCookieOptions());
-    return user;
+    try {
+      const { token, user } = await this.authService.login(dto, request.ip);
+      response.cookie(AUTH_COOKIE_NAME, token, getLoginCookieOptions());
+      return user;
+    } catch (error) {
+      if (error instanceof HttpException && error.getStatus() === 429) {
+        const retryAfterSeconds = getRetryAfterSeconds(error.getResponse());
+        if (retryAfterSeconds !== null) {
+          response.setHeader('Retry-After', String(retryAfterSeconds));
+        }
+      }
+      throw error;
+    }
   }
 
   @Post('password-reset/request')
@@ -62,7 +87,8 @@ export class AuthController {
   ): Promise<{ message: string; emailDeliveryConfigured: boolean }> {
     await this.authService.requestPasswordReset(dto.email, request.ip);
     return {
-      message: 'If an active account exists for that email, reset instructions will be sent.',
+      message:
+        'If an active account exists for that email, reset instructions will be sent.',
       emailDeliveryConfigured: this.mailService.isConfigured(),
     };
   }
@@ -77,7 +103,12 @@ export class AuthController {
 
   @Post('logout')
   @HttpCode(200)
-  logout(@Res({ passthrough: true }) response: Response): { ok: true } {
+  @UseGuards(JwtAuthGuard)
+  async logout(
+    @CurrentUser() user: AuthUserResponse,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<{ ok: true }> {
+    await this.authService.logout(user.id);
     response.clearCookie(AUTH_COOKIE_NAME, getAuthCookieOptions());
     return { ok: true };
   }
@@ -85,28 +116,53 @@ export class AuthController {
   @Get('users')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN)
-  findUsers() {
-    return this.authService.findUsers();
+  findUsers(
+    @CurrentFactoryId() factoryId: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('search') search?: string,
+    @Query('role') role?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.authService.findUsers(
+      page,
+      limit,
+      search,
+      role,
+      status,
+      factoryId,
+    );
   }
 
   @Get('audit-logs')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN)
   findAuditLogs(
-    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
-    @Query('limit', new DefaultValuePipe(25), ParseIntPipe) limit: number,
+    @CurrentFactoryId() factoryId: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
     @Query('search') search?: string,
     @Query('fromDate') fromDate?: string,
     @Query('toDate') toDate?: string,
   ) {
-    return this.authService.findAuditLogs(page, limit, search, fromDate, toDate);
+    return this.authService.findAuditLogs(
+      page,
+      limit,
+      search,
+      fromDate,
+      toDate,
+      factoryId,
+    );
   }
 
   @Post('users')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN)
-  createUser(@Body() dto: CreateUserDto) {
-    return this.authService.createUser(dto);
+  createUser(
+    @CurrentFactoryId() factoryId: string,
+    @Body() dto: CreateUserDto,
+  ) {
+    return this.authService.createUser(dto, factoryId);
   }
 
   @Patch('users/:id')
@@ -115,9 +171,10 @@ export class AuthController {
   updateUser(
     @Param('id') userId: string,
     @CurrentUser() actor: AuthUserResponse,
+    @CurrentFactoryId() factoryId: string,
     @Body() dto: UpdateUserDto,
   ) {
-    return this.authService.updateUser(userId, actor.id, dto);
+    return this.authService.updateUser(userId, actor.id, dto, factoryId);
   }
 
   @Patch('users/:id/password')
@@ -135,6 +192,15 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   me(@CurrentUser() user: AuthUserResponse): AuthUserResponse {
     return user;
+  }
+
+  @Patch('me')
+  @UseGuards(JwtAuthGuard)
+  updateOwnProfile(
+    @CurrentUser() user: AuthUserResponse,
+    @Body() dto: UpdateProfileDto,
+  ): Promise<AuthUserResponse> {
+    return this.authService.updateOwnProfile(user.id, dto);
   }
 
   @Patch('me/password')

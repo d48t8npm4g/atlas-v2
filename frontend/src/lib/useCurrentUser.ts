@@ -1,48 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { API_BASE_URL, apiFetch } from "@/lib/api";
-
-export type UserRole = "ADMIN" | "OPERATOR" | "VIEWER";
-
-interface CurrentUser {
-  id: string;
-  email: string;
-  role: UserRole;
-}
+import { useAuthSession } from "@/lib/AuthSessionContext";
 
 export function useCurrentUser() {
-  const [user, setUser] = useState<CurrentUser | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let current = true;
-
-    apiFetch(`${API_BASE_URL}/auth/me`, { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) return null;
-        return (await response.json()) as CurrentUser;
-      })
-      .then((value) => {
-        if (current) setUser(value);
-      })
-      .catch(() => {
-        if (current) setUser(null);
-      })
-      .finally(() => {
-        if (current) setLoading(false);
-      });
-
-    return () => {
-      current = false;
-    };
-  }, []);
+  const { user, loading } = useAuthSession();
+  const role = user?.role ?? null;
+  const isAdmin = role === "ADMIN";
+  const isLegacyOperator = role === "OPERATOR";
 
   return {
     user,
     loading,
-    role: user?.role ?? null,
-    canWrite: user?.role === "ADMIN" || user?.role === "OPERATOR",
-    isAdmin: user?.role === "ADMIN",
+    role,
+    isAdmin,
+    canManageRawMaterials: isAdmin || isLegacyOperator || role === "WAREHOUSE",
+    canManageCoa:
+      isAdmin || isLegacyOperator || role === "QUALITY" || role === "WAREHOUSE",
+    canManageQuality: isAdmin || isLegacyOperator || role === "QUALITY",
+    canApproveQuality:
+      isAdmin || role === "RESPONSIBLE_MANAGER" || role === "QUALITY",
+    canManageProduction: isAdmin || isLegacyOperator || role === "PRODUCTION",
+    canManageStock: isAdmin || isLegacyOperator || role === "WAREHOUSE",
   };
 }

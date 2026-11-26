@@ -57,6 +57,18 @@ $ npm run test:e2e
 $ npm run test:cov
 ```
 
+### E2E database isolation
+
+E2E tests require `E2E_DATABASE_URL` to point to the dedicated PostgreSQL database named exactly `atlas_e2e`. The setup rejects the application database `atlas` and checks the connected database name before creating fixtures. Database cleanup is disabled until that live database-name check succeeds. Because the stock ledger is append-only, run the suite through the disposable runner below; it skips row-by-row fixture deletion and removes the entire temporary database instead. COA file tests still remove uploaded test files. Do not point migration or test commands at the application database.
+
+On a Windows development machine with Docker Desktop running, the disposable runner creates a uniquely named temporary PostgreSQL container with database `atlas_e2e`, applies every migration, runs the full backend E2E suite, and removes the container in `finally`:
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-e2e-isolated.ps1
+```
+
+This runner never connects the E2E suite to the application database or the live Atlas container.
+
 ## Deployment
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.

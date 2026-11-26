@@ -1,10 +1,15 @@
-import { ProductionBatchStatus } from "../../generated/prisma/client.js";
+import { ProductionBatchStatus } from '../../generated/prisma/client.js';
+import { Transform } from 'class-transformer';
 import {
   IsEnum,
+  IsNotEmpty,
   IsNumber,
   IsOptional,
+  IsString,
+  MaxLength,
   Min,
-} from "class-validator";
+} from 'class-validator';
+import { trimText } from '../../shared/trim-text.js';
 
 export class UpdateProductionBatchStatusDto {
   @IsEnum(ProductionBatchStatus)
@@ -14,4 +19,18 @@ export class UpdateProductionBatchStatusDto {
   @IsNumber({ allowNaN: false, allowInfinity: false })
   @Min(0)
   actualQuantity?: number | null;
+
+  @IsOptional()
+  @Transform(trimText)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  actualQuantitySourceRef?: string;
+
+  @IsOptional()
+  @Transform(trimText)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(24)
+  actualQuantityUnit?: string;
 }

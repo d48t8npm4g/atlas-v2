@@ -1,13 +1,16 @@
-import { Injectable, OnModuleInit } from "@nestjs/common";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "../generated/prisma/client.js";
+import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient } from '../generated/prisma/client.js';
 
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit {
+export class PrismaService
+  extends PrismaClient
+  implements OnModuleInit, OnModuleDestroy
+{
   constructor() {
     const connectionString = process.env.DATABASE_URL;
     if (!connectionString) {
-      throw new Error("DATABASE_URL is required to connect to PostgreSQL.");
+      throw new Error('DATABASE_URL is required to connect to PostgreSQL.');
     }
 
     super({
@@ -15,11 +18,16 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
         connectionString,
         connectionTimeoutMillis: 5000,
         idleTimeoutMillis: 300000,
+        statement_timeout: 30_000,
       }),
     });
   }
 
   async onModuleInit() {
     await this.$connect();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.$disconnect();
   }
 }

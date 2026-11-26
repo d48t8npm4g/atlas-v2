@@ -1,5 +1,6 @@
-import { StockMovementType } from "../../generated/prisma/client.js";
-import { Transform } from "class-transformer";
+import { StockMovementType } from '../../generated/prisma/client.js';
+import { Transform } from 'class-transformer';
+import { trimText } from '../../shared/trim-text.js';
 import {
   IsDateString,
   IsEnum,
@@ -7,14 +8,15 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   Min,
-} from "class-validator";
-
-const trimText = ({ value }: { value: unknown }) =>
-  typeof value === "string" ? value.trim() : value;
+} from 'class-validator';
 
 export class CreateStockMovementDto {
+  @IsUUID()
+  idempotencyKey!: string;
+
   @IsEnum(StockMovementType)
   type!: StockMovementType;
 
@@ -46,6 +48,6 @@ export class CreateStockMovementDto {
   notes?: string | null;
 
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   movementDate?: string | null;
 }

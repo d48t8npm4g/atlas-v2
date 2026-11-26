@@ -8,27 +8,32 @@ datasource db {
 }
 
 model RawMaterial {
-  id               String                    @id @default(uuid())
-  lotNo            String                    @unique
-  name             String
-  supplier         String
-  warehouse        String
-  quantity         Float
-  remaining        Float
-  reserved         Float                     @default(0)
-  unit             String
-  coaStatus        CoaStatus
-  analysisStatus   AnalysisStatus
-  createdAt        DateTime                  @default(now())
-  updatedAt        DateTime                  @updatedAt
-  archivedAt       DateTime?
-  releaseStatus    MaterialReleaseStatus     @default(QUARANTINE)
-  coaDocuments     CoaDocument[]
-  analyses         LabAnalysis[]
-  productionUsages ProductionBatchMaterial[]
-  stockMovements   StockMovement[]
+  id                   String                    @id @default(uuid())
+  lotNo                String
+  factoryId            String                    @default("default-factory")
+  name                 String
+  supplier             String
+  warehouse            String
+  quantity             Float
+  remaining            Float
+  reserved             Float                     @default(0)
+  unit                 String
+  coaStatus            CoaStatus
+  analysisStatus       AnalysisStatus
+  createdAt            DateTime                  @default(now())
+  updatedAt            DateTime                  @updatedAt
+  archivedAt           DateTime?
+  releaseStatus        MaterialReleaseStatus     @default(QUARANTINE)
+  coaDocuments         CoaDocument[]
+  analyses             LabAnalysis[]
+  productionUsages     ProductionBatchMaterial[]
+  stockMovements       StockMovement[]
+  purchaseInvoiceLines PurchaseInvoiceLine[]
+  factory              Factory                   @relation(fields: [factoryId], references: [id], onDelete: Restrict)
 
-  @@index([archivedAt])
+  @@unique([factoryId, lotNo])
+  @@index([archivedAt, createdAt, id])
+  @@index([factoryId, archivedAt, createdAt, id])
 }
 
 model CoaDocument {
@@ -44,7 +49,7 @@ model CoaDocument {
   updatedAt     DateTime    @updatedAt
   rawMaterial   RawMaterial @relation(fields: [rawMaterialId], references: [id], onDelete: Restrict)
 
-  @@index([rawMaterialId])
+  @@index([rawMaterialId, createdAt, id])
 }
 
 model LabAnalysis {
@@ -62,56 +67,358 @@ model LabAnalysis {
   updatedAt     DateTime       @updatedAt
   rawMaterial   RawMaterial    @relation(fields: [rawMaterialId], references: [id], onDelete: Restrict)
 
-  @@index([rawMaterialId])
+  @@index([rawMaterialId, createdAt, id])
+  @@index([rawMaterialId, status, createdAt, id])
 }
 
 model StockMovement {
-  id            String            @id @default(uuid())
-  rawMaterialId String
-  type          StockMovementType
-  quantity      Float
-  unit          String
-  referenceNo   String?
-  reason        String?
-  notes         String?
-  movementDate  DateTime          @default(now())
-  createdAt     DateTime          @default(now())
-  rawMaterial   RawMaterial       @relation(fields: [rawMaterialId], references: [id], onDelete: Restrict)
+  id                  String               @id @default(uuid())
+  ledgerSequence      BigInt               @unique @default(autoincrement())
+  idempotencyKey      String?              @unique @db.VarChar(36)
+  requestHash         String?              @db.VarChar(64)
+  rawMaterialId       String
+  type                StockMovementType
+  quantity            Float
+  unit                String
+  referenceNo         String?
+  reason              String?
+  notes               String?
+  balanceBefore       Json?
+  balanceAfter        Json?
+  reversesMovementId  String?              @unique
+  movementDate        DateTime             @default(now())
+  createdAt           DateTime             @default(now())
+  rawMaterial         RawMaterial          @relation(fields: [rawMaterialId], references: [id], onDelete: Restrict)
+  reversesMovement    StockMovement?       @relation("StockMovementReversal", fields: [reversesMovementId], references: [id], onDelete: Restrict)
+  reversal            StockMovement?       @relation("StockMovementReversal")
+  purchaseInvoiceLine PurchaseInvoiceLine?
 
-  @@index([rawMaterialId])
   @@index([movementDate])
+  @@index([rawMaterialId, movementDate, id])
+  @@index([rawMaterialId, ledgerSequence(sort: Desc)])
 }
 
 model ProductionBatch {
-  id              String                    @id @default(uuid())
-  batchNo         String                    @unique
-  productName     String
-  status          ProductionBatchStatus     @default(PLANNED)
-  plannedQuantity Float?
-  actualQuantity  Float?
-  unit            String?
-  startedAt       DateTime?
-  completedAt     DateTime?
-  createdAt       DateTime                  @default(now())
-  updatedAt       DateTime                  @updatedAt
-  materials       ProductionBatchMaterial[]
+  id                      String                     @id @default(uuid())
+  batchNo                 String
+  factoryId               String                     @default("default-factory")
+  productName             String
+  status                  ProductionBatchStatus      @default(PLANNED)
+  plannedQuantity         Float?
+  actualQuantity          Float?
+  actualQuantitySourceRef String?                    @db.VarChar(500)
+  productionLineId        String?
+  targetDurationMinutes   Int?
+  unit                    String?
+  startedAt               DateTime?
+  completedAt             DateTime?
+  createdAt               DateTime                   @default(now())
+  updatedAt               DateTime                   @updatedAt
+  materials               ProductionBatchMaterial[]
+  costExpenses            ProductionBatchExpense[]
+  safetyIncidents         ProductionSafetyIncident[]
+  stages                  ProductionBatchStage[]
+  finishedProductLot      FinishedProductLot?
+  factory                 Factory                    @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  productionLine          ProductionLine?            @relation(fields: [productionLineId], references: [id], onDelete: Restrict)
 
-  @@index([status])
+  @@unique([factoryId, batchNo])
+  @@index([createdAt, id])
+  @@index([factoryId, createdAt, id])
+  @@index([status, createdAt, id])
+  @@index([status, completedAt, id])
+  @@index([factoryId, productionLineId, status, completedAt])
+}
+
+model ProductionLine {
+  id                    String                     @id @default(uuid())
+  factoryId             String
+  code                  String                     @db.VarChar(40)
+  name                  String                     @db.VarChar(120)
+  targetDurationMinutes Int?
+  isActive              Boolean                    @default(true)
+  createdAt             DateTime                   @default(now())
+  updatedAt             DateTime                   @updatedAt
+  factory               Factory                    @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  batches               ProductionBatch[]
+  safetyIncidents       ProductionSafetyIncident[]
+
+  @@unique([factoryId, code])
+  @@index([factoryId, isActive, name, id])
+}
+
+model ProductionSafetyIncident {
+  id                String                       @id @default(uuid())
+  factoryId         String
+  productionLineId  String?
+  productionBatchId String
+  incidentType      ProductionSafetyIncidentType
+  severity          ProductionSafetySeverity
+  note              String                       @db.VarChar(1000)
+  occurredAt        DateTime                     @default(now())
+  actorId           String
+  createdAt         DateTime                     @default(now())
+  factory           Factory                      @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  productionLine    ProductionLine?              @relation(fields: [productionLineId], references: [id], onDelete: Restrict)
+  productionBatch   ProductionBatch              @relation(fields: [productionBatchId], references: [id], onDelete: Restrict)
+  actor             User                         @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([factoryId, productionLineId, occurredAt, id])
+  @@index([productionBatchId, occurredAt, id])
+  @@index([actorId, createdAt, id])
+}
+
+model FinishedProductLot {
+  id                String                         @id @default(uuid())
+  factoryId         String
+  productionBatchId String                         @unique
+  lotNo             String                         @db.VarChar(100)
+  productName       String                         @db.VarChar(200)
+  quantityProduced  Float
+  unit              String                         @db.VarChar(24)
+  qualityStatus     FinishedProductStatus          @default(QUARANTINE)
+  sourceReference   String?                        @db.VarChar(500)
+  createdById       String?
+  createdAt         DateTime                       @default(now())
+  updatedAt         DateTime                       @updatedAt
+  factory           Factory                        @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  productionBatch   ProductionBatch                @relation(fields: [productionBatchId], references: [id], onDelete: Restrict)
+  createdBy         User?                          @relation("FinishedProductLotCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  qualityEvents     FinishedProductQualityEvent[]
+  stockMovements    FinishedProductStockMovement[]
+  salesInvoiceLines SalesInvoiceLine[]
+
+  @@unique([factoryId, lotNo])
+  @@index([factoryId, qualityStatus, createdAt, id])
+}
+
+model FinishedProductQualityEvent {
+  id            String                        @id @default(uuid())
+  lotId         String
+  fromStatus    FinishedProductStatus
+  toStatus      FinishedProductStatus
+  note          String                        @db.VarChar(500)
+  actorId       String
+  createdAt     DateTime                      @default(now())
+  lot           FinishedProductLot            @relation(fields: [lotId], references: [id], onDelete: Restrict)
+  actor         User                          @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  stockMovement FinishedProductStockMovement?
+
+  @@index([lotId, createdAt, id])
+  @@index([actorId, createdAt, id])
+}
+
+model FinishedProductStockMovement {
+  id                 String                           @id @default(uuid())
+  ledgerSequence     BigInt                           @unique @default(autoincrement())
+  factoryId          String
+  lotId              String
+  qualityEventId     String?                          @unique
+  idempotencyKey     String                           @unique @db.VarChar(120)
+  requestHash        String?                          @db.VarChar(64)
+  movementType       FinishedProductStockMovementType
+  quantity           Float
+  unit               String                           @db.VarChar(24)
+  balanceBefore      Float
+  balanceAfter       Float
+  actorId            String
+  note               String                           @db.VarChar(500)
+  createdAt          DateTime                         @default(now())
+  factory            Factory                          @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  lot                FinishedProductLot               @relation(fields: [lotId], references: [id], onDelete: Restrict)
+  qualityEvent       FinishedProductQualityEvent?     @relation(fields: [qualityEventId], references: [id], onDelete: Restrict)
+  actor              User                             @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  salesInvoiceLineId String?                          @unique
+  salesReturnLineId  String?                          @unique
+  salesInvoiceLine   SalesInvoiceLine?                @relation("SaleLineStockMovement", fields: [salesInvoiceLineId], references: [id], onDelete: Restrict)
+  salesReturnLine    SalesReturnLine?                 @relation("ReturnLineStockMovement", fields: [salesReturnLineId], references: [id], onDelete: Restrict)
+
+  @@index([factoryId, lotId, ledgerSequence(sort: Desc)])
+  @@index([actorId, createdAt, id])
+}
+
+model SalesInvoice {
+  id            String             @id @default(uuid())
+  factoryId     String
+  invoiceNo     String             @db.VarChar(100)
+  invoiceNoKey  String             @db.VarChar(120)
+  customerName  String             @db.VarChar(200)
+  customerTaxId String?            @db.VarChar(40)
+  customerEmail String?            @db.VarChar(320)
+  invoiceDate   DateTime
+  currency      String             @default("TRY") @db.VarChar(3)
+  netTotal      Decimal            @default(0) @db.Decimal(18, 2)
+  taxTotal      Decimal            @default(0) @db.Decimal(18, 2)
+  grandTotal    Decimal            @default(0) @db.Decimal(18, 2)
+  status        SalesInvoiceStatus @default(DRAFT)
+  postingKey    String?            @unique @db.VarChar(36)
+  postedAt      DateTime?
+  cancelledAt   DateTime?
+  createdById   String?
+  postedById    String?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  factory       Factory            @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  createdBy     User?              @relation("SalesInvoiceCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  postedBy      User?              @relation("SalesInvoicePoster", fields: [postedById], references: [id], onDelete: Restrict)
+  lines         SalesInvoiceLine[]
+  returns       SalesReturn[]
+
+  @@unique([factoryId, invoiceNoKey])
+  @@index([factoryId, invoiceDate, id])
+  @@index([factoryId, status, invoiceDate, id])
+}
+
+model SalesInvoiceLine {
+  id                   String                        @id @default(uuid())
+  salesInvoiceId       String
+  finishedProductLotId String
+  quantity             Float
+  unit                 String                        @db.VarChar(24)
+  unitPrice            Decimal                       @db.Decimal(18, 4)
+  taxRate              Decimal                       @db.Decimal(6, 3)
+  netAmount            Decimal                       @db.Decimal(18, 2)
+  taxAmount            Decimal                       @db.Decimal(18, 2)
+  salesInvoice         SalesInvoice                  @relation(fields: [salesInvoiceId], references: [id], onDelete: Restrict)
+  finishedProductLot   FinishedProductLot            @relation(fields: [finishedProductLotId], references: [id], onDelete: Restrict)
+  stockMovement        FinishedProductStockMovement? @relation("SaleLineStockMovement")
+  returnLines          SalesReturnLine[]
+
+  @@index([salesInvoiceId, id])
+  @@index([finishedProductLotId, salesInvoiceId])
+}
+
+model SalesReturn {
+  id             String            @id @default(uuid())
+  factoryId      String
+  salesInvoiceId String
+  idempotencyKey String            @unique @db.VarChar(36)
+  requestHash    String            @db.VarChar(64)
+  note           String            @db.VarChar(500)
+  netTotal       Decimal           @default(0) @db.Decimal(18, 2)
+  taxTotal       Decimal           @default(0) @db.Decimal(18, 2)
+  grandTotal     Decimal           @default(0) @db.Decimal(18, 2)
+  actorId        String
+  createdAt      DateTime          @default(now())
+  factory        Factory           @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  salesInvoice   SalesInvoice      @relation(fields: [salesInvoiceId], references: [id], onDelete: Restrict)
+  actor          User              @relation("SalesReturnActor", fields: [actorId], references: [id], onDelete: Restrict)
+  lines          SalesReturnLine[]
+
+  @@index([factoryId, createdAt, id])
+  @@index([salesInvoiceId, createdAt, id])
+}
+
+model SalesReturnLine {
+  id                 String                        @id @default(uuid())
+  salesReturnId      String
+  salesInvoiceLineId String
+  quantity           Float
+  unitPrice          Decimal                       @db.Decimal(18, 4)
+  taxRate            Decimal                       @db.Decimal(6, 3)
+  netAmount          Decimal                       @db.Decimal(18, 2)
+  taxAmount          Decimal                       @db.Decimal(18, 2)
+  salesReturn        SalesReturn                   @relation(fields: [salesReturnId], references: [id], onDelete: Restrict)
+  salesInvoiceLine   SalesInvoiceLine              @relation(fields: [salesInvoiceLineId], references: [id], onDelete: Restrict)
+  stockMovement      FinishedProductStockMovement? @relation("ReturnLineStockMovement")
+
+  @@unique([salesReturnId, salesInvoiceLineId])
+  @@index([salesInvoiceLineId, salesReturnId])
 }
 
 model ProductionBatchMaterial {
-  id                String          @id @default(uuid())
-  productionBatchId String
-  rawMaterialId     String
-  quantityUsed      Float
-  unit              String
-  createdAt         DateTime        @default(now())
-  productionBatch   ProductionBatch @relation(fields: [productionBatchId], references: [id], onDelete: Cascade)
-  rawMaterial       RawMaterial     @relation(fields: [rawMaterialId], references: [id], onDelete: Restrict)
+  id                 String                       @id @default(uuid())
+  productionBatchId  String
+  rawMaterialId      String
+  quantityUsed       Float
+  unit               String
+  materialCostStatus ProductionMaterialCostStatus @default(NO_PURCHASE_SOURCE)
+  costUnitPrice      Decimal?                     @db.Decimal(18, 8)
+  materialCostTotal  Decimal?                     @db.Decimal(18, 2)
+  costCurrency       String?                      @db.Char(3)
+  costSourceCount    Int                          @default(0)
+  costSources        Json?
+  createdAt          DateTime                     @default(now())
+  productionBatch    ProductionBatch              @relation(fields: [productionBatchId], references: [id], onDelete: Cascade)
+  rawMaterial        RawMaterial                  @relation(fields: [rawMaterialId], references: [id], onDelete: Restrict)
 
   @@unique([productionBatchId, rawMaterialId])
-  @@index([productionBatchId])
   @@index([rawMaterialId])
+}
+
+model ProductionBatchExpense {
+  id                String                  @id @default(uuid())
+  factoryId         String
+  productionBatchId String
+  category          ProductionCostCategory
+  sourceReference   String                  @db.VarChar(120)
+  sourceKey         String                  @db.VarChar(120)
+  idempotencyKey    String                  @unique @db.VarChar(36)
+  requestHash       String                  @db.VarChar(64)
+  amount            Decimal                 @db.Decimal(18, 2)
+  currency          String                  @db.Char(3)
+  note              String                  @db.VarChar(500)
+  actorId           String
+  reversesExpenseId String?                 @unique
+  createdAt         DateTime                @default(now())
+  factory           Factory                 @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  productionBatch   ProductionBatch         @relation(fields: [productionBatchId], references: [id], onDelete: Restrict)
+  actor             User                    @relation("ProductionBatchExpenseActor", fields: [actorId], references: [id], onDelete: Restrict)
+  reversesExpense   ProductionBatchExpense? @relation("ProductionBatchExpenseReversal", fields: [reversesExpenseId], references: [id], onDelete: Restrict)
+  reversal          ProductionBatchExpense? @relation("ProductionBatchExpenseReversal")
+
+  @@unique([productionBatchId, sourceKey])
+  @@index([factoryId, productionBatchId, createdAt, id])
+}
+
+enum ProductionMaterialCostStatus {
+  COSTED
+  NO_PURCHASE_SOURCE
+  MIXED_CURRENCY
+}
+
+enum ProductionCostCategory {
+  LABOR
+  ENERGY
+  MACHINE
+  QUALITY
+  OVERHEAD
+  OTHER
+}
+
+model ProductionBatchStage {
+  id                String                 @id @default(uuid())
+  productionBatchId String
+  stageCode         String                 @db.VarChar(40)
+  stageName         String                 @db.VarChar(120)
+  targetMinutes     Int?
+  status            ProductionStageStatus  @default(PLANNED)
+  startedAt         DateTime?
+  completedAt       DateTime?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+  productionBatch   ProductionBatch        @relation(fields: [productionBatchId], references: [id], onDelete: Restrict)
+  events            ProductionStageEvent[]
+
+  @@unique([productionBatchId, stageCode])
+  @@index([productionBatchId, status, stageCode])
+  @@index([status, completedAt])
+}
+
+model ProductionStageEvent {
+  id             String                    @id @default(uuid())
+  ledgerSequence BigInt                    @unique @default(autoincrement())
+  stageId        String
+  eventType      ProductionStageEventType
+  downtimeReason ProductionDowntimeReason?
+  note           String?                   @db.VarChar(500)
+  actorId        String?
+  occurredAt     DateTime                  @default(now())
+  stage          ProductionBatchStage      @relation(fields: [stageId], references: [id], onDelete: Restrict)
+  actor          User?                     @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([stageId, ledgerSequence])
+  @@index([downtimeReason, occurredAt])
 }
 
 enum CoaStatus {
@@ -132,6 +439,7 @@ enum StockMovementType {
   ADJUSTMENT
   RESERVATION
   RELEASE
+  REVERSAL
 }
 
 enum ProductionBatchStatus {
@@ -141,34 +449,198 @@ enum ProductionBatchStatus {
   CANCELLED
 }
 
+enum ProductionStageStatus {
+  PLANNED
+  IN_PROGRESS
+  PAUSED
+  COMPLETED
+}
+
+enum ProductionSafetyIncidentType {
+  NEAR_MISS
+  INJURY
+  EQUIPMENT
+  PROCESS
+  OTHER
+}
+
+enum ProductionSafetySeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum ProductionStageEventType {
+  START
+  PAUSE
+  RESUME
+  COMPLETE
+}
+
+enum ProductionDowntimeReason {
+  BREAKDOWN
+  MATERIAL_SHORTAGE
+  QUALITY_HOLD
+  CHANGEOVER
+  STAFFING
+  UTILITIES
+  OTHER
+}
+
+enum FinishedProductStatus {
+  QUARANTINE
+  AVAILABLE
+  REJECTED
+}
+
+enum FinishedProductStockMovementType {
+  QUALITY_RELEASE
+  SALE
+  RETURN
+}
+
+enum SalesInvoiceStatus {
+  DRAFT
+  POSTED
+  CANCELLED
+}
+
 enum MaterialReleaseStatus {
   QUARANTINE
   AVAILABLE
   REJECTED
 }
 
+enum PurchaseInvoiceStatus {
+  DRAFT
+  POSTED
+  CANCELLED
+}
+
 enum UserRole {
   ADMIN
+  RESPONSIBLE_MANAGER
+  QUALITY
+  PRODUCTION
+  WAREHOUSE
   OPERATOR
   VIEWER
 }
 
 model User {
-  id                 String     @id @default(uuid())
-  email              String     @unique
-  passwordHash       String
-  mustChangePassword Boolean    @default(false)
-  authVersion        Int        @default(0)
-  name               String?
-  role               UserRole   @default(OPERATOR)
-  isActive           Boolean    @default(true)
-  lastLoginAt        DateTime?
-  createdAt          DateTime   @default(now())
-  updatedAt          DateTime   @updatedAt
-  auditLogs          AuditLog[]
-  passwordResetTokens PasswordResetToken[]
+  id                            String                         @id @default(uuid())
+  email                         String                         @unique
+  passwordHash                  String
+  mustChangePassword            Boolean                        @default(false)
+  authVersion                   Int                            @default(0)
+  name                          String?
+  role                          UserRole                       @default(OPERATOR)
+  isActive                      Boolean                        @default(true)
+  lastLoginAt                   DateTime?
+  createdAt                     DateTime                       @default(now())
+  updatedAt                     DateTime                       @updatedAt
+  auditLogs                     AuditLog[]
+  passwordResetTokens           PasswordResetToken[]
+  factoryMemberships            FactoryMembership[]
+  productionStageEvents         ProductionStageEvent[]
+  finishedProductLotsCreated    FinishedProductLot[]           @relation("FinishedProductLotCreator")
+  finishedProductQualityEvents  FinishedProductQualityEvent[]
+  finishedProductStockMovements FinishedProductStockMovement[]
+  salesInvoicesCreated          SalesInvoice[]                 @relation("SalesInvoiceCreator")
+  salesInvoicesPosted           SalesInvoice[]                 @relation("SalesInvoicePoster")
+  salesReturnsCreated           SalesReturn[]                  @relation("SalesReturnActor")
+  productionBatchExpenses       ProductionBatchExpense[]       @relation("ProductionBatchExpenseActor")
+  productionSafetyIncidents     ProductionSafetyIncident[]
 
-  @@index([email])
+  @@index([createdAt, id])
+}
+
+model Factory {
+  id                            String                         @id @default(uuid())
+  code                          String                         @unique @db.VarChar(40)
+  name                          String                         @db.VarChar(160)
+  isDefault                     Boolean                        @default(false)
+  isActive                      Boolean                        @default(true)
+  createdAt                     DateTime                       @default(now())
+  updatedAt                     DateTime                       @updatedAt
+  memberships                   FactoryMembership[]
+  auditLogs                     AuditLog[]
+  rawMaterials                  RawMaterial[]
+  productionBatches             ProductionBatch[]
+  purchaseInvoices              PurchaseInvoice[]
+  finishedProductLots           FinishedProductLot[]
+  finishedProductStockMovements FinishedProductStockMovement[]
+  salesInvoices                 SalesInvoice[]
+  salesReturns                  SalesReturn[]
+  productionBatchExpenses       ProductionBatchExpense[]
+  productionLines               ProductionLine[]
+  productionSafetyIncidents     ProductionSafetyIncident[]
+
+  @@index([isActive, name, id])
+}
+
+model FactoryMembership {
+  userId    String
+  factoryId String
+  role      UserRole @default(OPERATOR)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  factory   Factory  @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+
+  @@id([userId, factoryId])
+  @@index([factoryId, role, isActive, userId])
+}
+
+model PurchaseInvoice {
+  id              String                @id @default(uuid())
+  factoryId       String                @default("default-factory")
+  supplier        String                @db.VarChar(200)
+  supplierKey     String                @db.VarChar(200)
+  invoiceNo       String                @db.VarChar(120)
+  invoiceNoKey    String                @db.VarChar(120)
+  invoiceDate     DateTime              @db.Date
+  currency        String                @default("TRY") @db.Char(3)
+  additionalCosts Decimal               @default(0) @db.Decimal(18, 2)
+  netTotal        Decimal               @default(0) @db.Decimal(18, 2)
+  taxTotal        Decimal               @default(0) @db.Decimal(18, 2)
+  grandTotal      Decimal               @default(0) @db.Decimal(18, 2)
+  documentName    String?               @db.VarChar(180)
+  documentFile    String?               @db.VarChar(80)
+  status          PurchaseInvoiceStatus @default(DRAFT)
+  postingKey      String?               @unique @db.VarChar(36)
+  postedAt        DateTime?
+  cancelledAt     DateTime?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  factory         Factory               @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  lines           PurchaseInvoiceLine[]
+
+  @@unique([factoryId, supplierKey, invoiceNoKey])
+  @@index([factoryId, invoiceDate, id])
+  @@index([factoryId, status, invoiceDate, id])
+}
+
+model PurchaseInvoiceLine {
+  id                String          @id @default(uuid())
+  purchaseInvoiceId String
+  rawMaterialId     String
+  quantity          Float
+  unit              String          @db.VarChar(40)
+  unitPrice         Decimal         @db.Decimal(18, 4)
+  taxRate           Decimal         @db.Decimal(6, 3)
+  netAmount         Decimal         @db.Decimal(18, 2)
+  taxAmount         Decimal         @db.Decimal(18, 2)
+  allocatedCosts    Decimal         @default(0) @db.Decimal(18, 2)
+  stockMovementId   String?         @unique
+  purchaseInvoice   PurchaseInvoice @relation(fields: [purchaseInvoiceId], references: [id], onDelete: Restrict)
+  rawMaterial       RawMaterial     @relation(fields: [rawMaterialId], references: [id], onDelete: Restrict)
+  stockMovement     StockMovement?  @relation(fields: [stockMovementId], references: [id], onDelete: Restrict)
+
+  @@unique([purchaseInvoiceId, rawMaterialId])
+  @@index([rawMaterialId, purchaseInvoiceId])
 }
 
 model PasswordResetToken {
@@ -180,21 +652,30 @@ model PasswordResetToken {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, expiresAt])
+  @@index([expiresAt])
 }
 
 model AuditLog {
-  id         String   @id @default(uuid())
-  actorId    String?
-  action     String
-  entityType String
-  entityId   String?
-  before     Json?
-  after      Json?
-  createdAt  DateTime @default(now())
-  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  id                 String   @id @default(uuid())
+  factoryId          String?
+  actorId            String?
+  actorIdSnapshot    String?
+  actorEmailSnapshot String?  @db.VarChar(320)
+  actorNameSnapshot  String?  @db.VarChar(200)
+  actorRoleSnapshot  String?  @db.VarChar(40)
+  action             String
+  entityType         String
+  entityId           String?
+  before             Json?
+  after              Json?
+  createdAt          DateTime @default(now())
+  actor              User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  factory            Factory? @relation(fields: [factoryId], references: [id], onDelete: Restrict)
 
   @@index([entityType, entityId, createdAt])
   @@index([actorId, createdAt])
+  @@index([factoryId, createdAt, id])
+  @@index([createdAt, id])
 }
 
 model LoginAttemptBucket {
@@ -206,4 +687,5 @@ model LoginAttemptBucket {
   updatedAt       DateTime  @updatedAt
 
   @@index([lockedUntil])
+  @@index([updatedAt])
 }

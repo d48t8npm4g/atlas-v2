@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import StatusBadge from "@/app/raw-materials/components/StatusBadge";
 import {
@@ -16,16 +17,36 @@ import {
   StockMovementType,
   getRecentStockMovements,
 } from "@/app/raw-materials/services/stockMovementService";
-import { AnalysisStatus, CoaStatus, RawMaterial, ReleaseStatus } from "@/app/raw-materials/types";
+import {
+  AnalysisStatus,
+  CoaStatus,
+  RawMaterial,
+  ReleaseStatus,
+} from "@/app/raw-materials/types";
+import { collectAllPages } from "@/lib/pagination";
+import { csvCell, downloadCsvFile } from "@/lib/csv";
+import { getSingleQueryValue } from "@/lib/urlSearchParams";
 
 const LOW_STOCK_THRESHOLD = 20;
 const MATERIAL_PAGE_LIMIT = 25;
 const EXPORT_PAGE_LIMIT = 100;
 const RECENT_MOVEMENT_LIMIT = 10;
-const RELEASE_STATUSES: ReleaseStatus[] = ["QUARANTINE", "AVAILABLE", "REJECTED"];
+const RELEASE_STATUSES: ReleaseStatus[] = [
+  "QUARANTINE",
+  "AVAILABLE",
+  "REJECTED",
+];
 const COA_STATUSES: CoaStatus[] = ["PENDING", "APPROVED", "REJECTED"];
-const ANALYSIS_STATUSES: AnalysisStatus[] = ["WAITING", "IN_PROGRESS", "COMPLETED"];
-const COA_EXPIRY_FILTERS = ["EXPIRED", "EXPIRING_SOON", "MISSING_EXPIRY"] as const;
+const ANALYSIS_STATUSES: AnalysisStatus[] = [
+  "WAITING",
+  "IN_PROGRESS",
+  "COMPLETED",
+];
+const COA_EXPIRY_FILTERS = [
+  "EXPIRED",
+  "EXPIRING_SOON",
+  "MISSING_EXPIRY",
+] as const;
 type CoaExpiryFilter = (typeof COA_EXPIRY_FILTERS)[number];
 
 const MOVEMENT_TYPE_LABELS: Record<StockMovementType, string> = {
@@ -34,6 +55,7 @@ const MOVEMENT_TYPE_LABELS: Record<StockMovementType, string> = {
   ADJUSTMENT: "Stok Düzeltme",
   RESERVATION: "Rezervasyon",
   RELEASE: "Rezervasyon İptali / Serbest Bırakma",
+  REVERSAL: "Ters Kayıt",
 };
 
 const MOVEMENT_TYPE_STYLES: Record<StockMovementType, string> = {
@@ -42,6 +64,7 @@ const MOVEMENT_TYPE_STYLES: Record<StockMovementType, string> = {
   ADJUSTMENT: "border-amber-500/30 bg-amber-500/10 text-amber-400",
   RESERVATION: "border-blue-500/30 bg-blue-500/10 text-blue-400",
   RELEASE: "border-violet-500/30 bg-violet-500/10 text-violet-400",
+  REVERSAL: "border-zinc-500/30 bg-zinc-500/10 text-zinc-300",
 };
 
 type RecentMovement = StockMovement & {
@@ -83,13 +106,11 @@ function formatDateTime(date: string) {
   });
 }
 
-function csvCell(value: string | number | null | undefined) {
-  let text = value == null ? "" : String(value);
-  if (/^\s*[=+\-@]/.test(text)) text = `'${text}`;
-  return `"${text.replace(/"/g, '""')}"`;
-}
-
-export default function WarehousePage() {
+function WarehouseContent() {
+  const pathname = usePathname();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const searchParamsKey = searchParams.toString();
   const [materials, setMaterials] = useState<RawMaterial[]>([]);
   const [totalMaterials, setTotalMaterials] = useState<number | null>(null);
   const [lowStockCount, setLowStockCount] = useState<number | null>(null);
@@ -107,67 +128,159 @@ export default function WarehousePage() {
   const [releaseFilter, setReleaseFilter] = useState<ReleaseStatus | "">("");
   const [coaFilter, setCoaFilter] = useState<CoaStatus | "">("");
   const [analysisFilter, setAnalysisFilter] = useState<AnalysisStatus | "">("");
-  const [coaExpiryFilter, setCoaExpiryFilter] = useState<CoaExpiryFilter | "">("");
+  const [coaExpiryFilter, setCoaExpiryFilter] = useState<CoaExpiryFilter | "">(
+    "",
+  );
   const [filterOptions, setFilterOptions] = useState<RawMaterialFilterOptions>({
     suppliers: [],
     warehouses: [],
     coaStatuses: [],
     analysisStatuses: [],
   });
-  const [filterOptionsError, setFilterOptionsError] = useState<string | null>(null);
-  const [filtersReady, setFiltersReady] = useState(false);
+  const [filterOptionsError, setFilterOptionsError] = useState<string | null>(
+    null,
+  );
+  const [filterOptionsLoading, setFilterOptionsLoading] = useState(true);
+  const [filterOptionsReloadKey, setFilterOptionsReloadKey] = useState(0);
+  const [appliedSearchParamsKey, setAppliedSearchParamsKey] = useState<
+    string | null
+  >(null);
+  const filtersReady = appliedSearchParamsKey === searchParamsKey;
 
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState<{
+    completed: number;
+    total: number;
+  } | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const exportControllerRef = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      const requestedLowStock =
-        new URLSearchParams(window.location.search).get("lowStock") === "true";
-      const query = new URLSearchParams(window.location.search);
-      const requestedReleaseStatus = query.get("releaseStatus");
-      const requestedCoaStatus = query.get("coaStatus");
-      const requestedAnalysisStatus = query.get("analysisStatus");
-      const requestedCoaExpiry = query.get("coaExpiry");
-      setLowStockOnly(requestedLowStock);
-      if (requestedReleaseStatus && RELEASE_STATUSES.includes(requestedReleaseStatus as ReleaseStatus)) {
-        setReleaseFilter(requestedReleaseStatus as ReleaseStatus);
-      }
-      if (requestedCoaStatus && COA_STATUSES.includes(requestedCoaStatus as CoaStatus)) {
-        setCoaFilter(requestedCoaStatus as CoaStatus);
-      }
-      if (requestedAnalysisStatus && ANALYSIS_STATUSES.includes(requestedAnalysisStatus as AnalysisStatus)) {
-        setAnalysisFilter(requestedAnalysisStatus as AnalysisStatus);
-      }
-      if (requestedCoaExpiry && COA_EXPIRY_FILTERS.includes(requestedCoaExpiry as CoaExpiryFilter)) {
-        setCoaExpiryFilter(requestedCoaExpiry as CoaExpiryFilter);
-      }
-      setFiltersReady(true);
+      const query = new URLSearchParams(searchParamsKey);
+      const requestedSearch = getSingleQueryValue(query, "search") ?? "";
+      const requestedSupplier = getSingleQueryValue(query, "supplier") ?? "";
+      const requestedWarehouse = getSingleQueryValue(query, "warehouse") ?? "";
+      const requestedReleaseStatus = getSingleQueryValue(
+        query,
+        "releaseStatus",
+      );
+      const requestedCoaStatus = getSingleQueryValue(query, "coaStatus");
+      const requestedAnalysisStatus = getSingleQueryValue(
+        query,
+        "analysisStatus",
+      );
+      const requestedCoaExpiry = getSingleQueryValue(query, "coaExpiry");
+
+      setSearch(requestedSearch.length <= 100 ? requestedSearch : "");
+      setDebouncedSearch(
+        requestedSearch.length <= 100 ? requestedSearch.trim() : "",
+      );
+      setSupplierFilter(
+        requestedSupplier.length <= 200 ? requestedSupplier : "",
+      );
+      setWarehouseFilter(
+        requestedWarehouse.length <= 100 ? requestedWarehouse : "",
+      );
+      setLowStockOnly(getSingleQueryValue(query, "lowStock") === "true");
+      setReleaseFilter(
+        requestedReleaseStatus &&
+          RELEASE_STATUSES.includes(requestedReleaseStatus as ReleaseStatus)
+          ? (requestedReleaseStatus as ReleaseStatus)
+          : "",
+      );
+      setCoaFilter(
+        requestedCoaStatus &&
+          COA_STATUSES.includes(requestedCoaStatus as CoaStatus)
+          ? (requestedCoaStatus as CoaStatus)
+          : "",
+      );
+      setAnalysisFilter(
+        requestedAnalysisStatus &&
+          ANALYSIS_STATUSES.includes(requestedAnalysisStatus as AnalysisStatus)
+          ? (requestedAnalysisStatus as AnalysisStatus)
+          : "",
+      );
+      setCoaExpiryFilter(
+        requestedCoaExpiry &&
+          COA_EXPIRY_FILTERS.includes(requestedCoaExpiry as CoaExpiryFilter)
+          ? (requestedCoaExpiry as CoaExpiryFilter)
+          : "",
+      );
+      setPage(1);
+      setAppliedSearchParamsKey(searchParamsKey);
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [searchParamsKey]);
+
+  useEffect(() => {
+    if (!filtersReady) return;
+
+    const query = new URLSearchParams(searchParamsKey);
+    const setOptionalParameter = (key: string, value: string) => {
+      if (value) query.set(key, value);
+      else query.delete(key);
+    };
+
+    setOptionalParameter("search", search);
+    setOptionalParameter("supplier", supplierFilter);
+    setOptionalParameter("warehouse", warehouseFilter);
+    setOptionalParameter("releaseStatus", releaseFilter);
+    setOptionalParameter("coaStatus", coaFilter);
+    setOptionalParameter("analysisStatus", analysisFilter);
+    setOptionalParameter("coaExpiry", coaExpiryFilter);
+    setOptionalParameter("lowStock", lowStockOnly ? "true" : "");
+
+    const nextSearchParamsKey = query.toString();
+    if (nextSearchParamsKey !== searchParamsKey) {
+      const nextUrl = `${pathname}${nextSearchParamsKey ? `?${nextSearchParamsKey}` : ""}${window.location.hash}`;
+      router.replace(nextUrl, { scroll: false });
+    }
+  }, [
+    analysisFilter,
+    coaExpiryFilter,
+    coaFilter,
+    filtersReady,
+    lowStockOnly,
+    pathname,
+    releaseFilter,
+    router,
+    search,
+    searchParamsKey,
+    supplierFilter,
+    warehouseFilter,
+  ]);
 
   useEffect(() => {
     let active = true;
-    getRawMaterialFilterOptions()
+    const controller = new AbortController();
+    getRawMaterialFilterOptions(controller.signal)
       .then((options) => {
-        if (active) setFilterOptions(options);
+        if (!active) return;
+        setFilterOptions(options);
+        setFilterOptionsError(null);
       })
       .catch((err) => {
         if (active) {
           setFilterOptionsError(
-            err instanceof Error ? err.message : "Filter options could not be loaded.",
+            err instanceof Error
+              ? err.message
+              : "Filter options could not be loaded.",
           );
         }
+      })
+      .finally(() => {
+        if (active) setFilterOptionsLoading(false);
       });
     return () => {
       active = false;
+      controller.abort();
     };
-  }, []);
+  }, [filterOptionsReloadKey]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -180,23 +293,27 @@ export default function WarehousePage() {
   useEffect(() => {
     if (!filtersReady) return;
     let cancelled = false;
+    const controller = new AbortController();
 
     async function loadWarehouse() {
       try {
         setLoading(true);
         setError(null);
-        const materialsResponse = await getRawMaterialsPaginated({
-          page,
-          limit: MATERIAL_PAGE_LIMIT,
-          lowStock: lowStockOnly,
-          search: debouncedSearch,
-          supplier: supplierFilter || undefined,
-          warehouse: warehouseFilter || undefined,
-          releaseStatus: releaseFilter || undefined,
-          coaStatus: coaFilter || undefined,
-          analysisStatus: analysisFilter || undefined,
-          coaExpiry: coaExpiryFilter || undefined,
-        });
+        const materialsResponse = await getRawMaterialsPaginated(
+          {
+            page,
+            limit: MATERIAL_PAGE_LIMIT,
+            lowStock: lowStockOnly,
+            search: debouncedSearch,
+            supplier: supplierFilter || undefined,
+            warehouse: warehouseFilter || undefined,
+            releaseStatus: releaseFilter || undefined,
+            coaStatus: coaFilter || undefined,
+            analysisStatus: analysisFilter || undefined,
+            coaExpiry: coaExpiryFilter || undefined,
+          },
+          { signal: controller.signal },
+        );
 
         if (cancelled) {
           return;
@@ -227,12 +344,26 @@ export default function WarehousePage() {
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [filtersReady, lowStockOnly, reloadKey, page, debouncedSearch, supplierFilter, warehouseFilter, releaseFilter, coaFilter, analysisFilter, coaExpiryFilter]);
+  }, [
+    filtersReady,
+    lowStockOnly,
+    reloadKey,
+    page,
+    debouncedSearch,
+    supplierFilter,
+    warehouseFilter,
+    releaseFilter,
+    coaFilter,
+    analysisFilter,
+    coaExpiryFilter,
+  ]);
 
   useEffect(() => {
     let active = true;
-    getRawMaterialDashboardStats()
+    const controller = new AbortController();
+    getRawMaterialDashboardStats(controller.signal)
       .then((stats) => {
         if (!active) return;
         setTotalMaterials(stats.totalMaterials);
@@ -243,14 +374,22 @@ export default function WarehousePage() {
         if (!active) return;
         setTotalMaterials(null);
         setLowStockCount(null);
-        setStatsError(err instanceof Error ? err.message : "Warehouse statistics could not be loaded.");
+        setStatsError(
+          err instanceof Error
+            ? err.message
+            : "Warehouse statistics could not be loaded.",
+        );
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, [reloadKey]);
 
   useEffect(() => {
     let active = true;
-    getRecentStockMovements(RECENT_MOVEMENT_LIMIT)
+    const controller = new AbortController();
+    getRecentStockMovements(RECENT_MOVEMENT_LIMIT, controller.signal)
       .then((movements) => {
         if (!active) return;
         setRecentMovements(movements);
@@ -259,24 +398,61 @@ export default function WarehousePage() {
       .catch((err) => {
         if (!active) return;
         setRecentMovements([]);
-        setMovementsError(err instanceof Error ? err.message : "Stock movements could not be loaded.");
+        setMovementsError(
+          err instanceof Error
+            ? err.message
+            : "Stock movements could not be loaded.",
+        );
       })
       .finally(() => {
         if (active) setMovementsLoading(false);
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, [reloadKey]);
+
+  useEffect(
+    () => () => {
+      exportControllerRef.current?.abort();
+      exportControllerRef.current = null;
+    },
+    [],
+  );
+
+  useEffect(
+    () => () => {
+      exportControllerRef.current?.abort();
+    },
+    [
+      analysisFilter,
+      coaExpiryFilter,
+      coaFilter,
+      debouncedSearch,
+      lowStockOnly,
+      releaseFilter,
+      search,
+      supplierFilter,
+      warehouseFilter,
+    ],
+  );
 
   const lowStockMaterials = useMemo(
     () =>
-      materials.filter(
-        (material) => material.remaining <= LOW_STOCK_THRESHOLD,
-      ),
+      materials.filter((material) => material.remaining <= LOW_STOCK_THRESHOLD),
     [materials],
   );
 
   const hasFilters = Boolean(
-    search.trim() || supplierFilter || warehouseFilter || releaseFilter || coaFilter || analysisFilter || coaExpiryFilter || lowStockOnly,
+    search.trim() ||
+    supplierFilter ||
+    warehouseFilter ||
+    releaseFilter ||
+    coaFilter ||
+    analysisFilter ||
+    coaExpiryFilter ||
+    lowStockOnly,
   );
 
   function clearFilters() {
@@ -293,12 +469,16 @@ export default function WarehousePage() {
   }
 
   async function exportInventoryCsv() {
+    const controller = new AbortController();
+    exportControllerRef.current?.abort();
+    exportControllerRef.current = controller;
     setExporting(true);
+    setExportProgress({ completed: 0, total: 0 });
     setExportError(null);
 
     try {
       const params = {
-        search: search.trim(),
+        search: debouncedSearch,
         supplier: supplierFilter || undefined,
         warehouse: warehouseFilter || undefined,
         releaseStatus: releaseFilter || undefined,
@@ -308,12 +488,21 @@ export default function WarehousePage() {
         lowStock: lowStockOnly,
         limit: EXPORT_PAGE_LIMIT,
       };
-      const firstPage = await getRawMaterialsPaginated({ ...params, page: 1 });
-      const rows = [...firstPage.data];
-      for (let nextPage = 2; nextPage <= firstPage.meta.totalPages; nextPage += 1) {
-        const result = await getRawMaterialsPaginated({ ...params, page: nextPage });
-        rows.push(...result.data);
-      }
+      const firstPage = await getRawMaterialsPaginated(
+        { ...params, page: 1 },
+        { signal: controller.signal },
+      );
+      const rows = await collectAllPages(
+        firstPage,
+        (requestedPage, signal) =>
+          getRawMaterialsPaginated(
+            { ...params, page: requestedPage },
+            { signal },
+          ),
+        (progress) => setExportProgress(progress),
+        controller.signal,
+      );
+      controller.signal.throwIfAborted();
 
       const headings = [
         "Lot number",
@@ -345,26 +534,26 @@ export default function WarehousePage() {
             material.coaStatus.replace(/_/g, " "),
             material.releaseStatus?.replace(/_/g, " ") ?? "",
             material.latestCoa?.expiryDate ?? "",
-          ].map(csvCell).join(","),
+          ]
+            .map(csvCell)
+            .join(","),
         ),
       ];
-      const blob = new Blob([`\uFEFF${lines.join("\r\n")}`], {
-        type: "text/csv;charset=utf-8",
-      });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `atlas-inventory-${new Date().toISOString().slice(0, 10)}.csv`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadCsvFile(
+        `atlas-inventory-${new Date().toISOString().slice(0, 10)}.csv`,
+        lines.join("\r\n"),
+      );
     } catch (err) {
+      if (controller.signal.aborted) return;
       setExportError(
         err instanceof Error ? err.message : "Inventory export failed.",
       );
     } finally {
-      setExporting(false);
+      if (exportControllerRef.current === controller) {
+        exportControllerRef.current = null;
+        setExporting(false);
+        setExportProgress(null);
+      }
     }
   }
 
@@ -410,7 +599,9 @@ export default function WarehousePage() {
             <div className="rounded-xl border border-zinc-800 bg-[#111113] p-5">
               <p className="text-sm text-zinc-500">Total raw materials</p>
               {totalMaterials === null ? (
-                <p className="mt-4 text-3xl font-semibold tracking-tight">...</p>
+                <p className="mt-4 text-3xl font-semibold tracking-tight">
+                  ...
+                </p>
               ) : (
                 <p className="mt-4 text-3xl font-semibold tracking-tight">
                   {totalMaterials ?? 0}
@@ -422,7 +613,9 @@ export default function WarehousePage() {
             <div className="rounded-xl border border-zinc-800 bg-[#111113] p-5">
               <p className="text-sm text-zinc-500">Low stock</p>
               {lowStockCount === null ? (
-                <p className="mt-4 text-3xl font-semibold tracking-tight">...</p>
+                <p className="mt-4 text-3xl font-semibold tracking-tight">
+                  ...
+                </p>
               ) : (
                 <p className="mt-4 text-3xl font-semibold tracking-tight text-red-400">
                   {lowStockCount ?? 0}
@@ -459,7 +652,9 @@ export default function WarehousePage() {
                       <span className="font-mono text-amber-400">
                         {material.lotNo}
                       </span>
-                      <span className="ml-2 text-zinc-400">{material.name}</span>
+                      <span className="ml-2 text-zinc-400">
+                        {material.name}
+                      </span>
                       <span className="ml-2 text-red-400">
                         {material.remaining} {material.unit}
                       </span>
@@ -475,7 +670,8 @@ export default function WarehousePage() {
               <div className="mb-4">
                 <p className="text-lg font-semibold">Stock list</p>
                 <p className="mt-1 text-sm text-zinc-500">
-                  Search and filter all inventory lots. Quantities are kept in their original units.
+                  Search and filter all inventory lots. Quantities are kept in
+                  their original units.
                 </p>
                 {meta && (
                   <p className="mt-2 text-xs text-zinc-600" aria-live="polite">
@@ -487,107 +683,169 @@ export default function WarehousePage() {
               </div>
               <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-[minmax(260px,1fr)_repeat(6,160px)_auto] 2xl:items-end">
                 <div>
-                  <label htmlFor="warehouse-search" className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500">
+                  <label
+                    htmlFor="warehouse-search"
+                    className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500"
+                  >
                     Search inventory
                   </label>
                   <input
                     id="warehouse-search"
                     type="search"
                     value={search}
+                    maxLength={100}
                     onChange={(event) => setSearch(event.target.value)}
                     placeholder="Lot, material, or supplier"
                     className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none placeholder:text-zinc-500 focus:border-blue-500"
                   />
                 </div>
                 <div>
-                  <label htmlFor="warehouse-supplier-filter" className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500">
+                  <label
+                    htmlFor="warehouse-supplier-filter"
+                    className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500"
+                  >
                     Supplier
                   </label>
                   <select
                     id="warehouse-supplier-filter"
                     value={supplierFilter}
-                    onChange={(event) => { setSupplierFilter(event.target.value); setPage(1); }}
+                    onChange={(event) => {
+                      setSupplierFilter(event.target.value);
+                      setPage(1);
+                    }}
                     className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500"
                   >
                     <option value="">All suppliers</option>
-                    {filterOptions.suppliers.map((supplier) => <option key={supplier} value={supplier}>{supplier}</option>)}
+                    {filterOptions.suppliers.map((supplier) => (
+                      <option key={supplier} value={supplier}>
+                        {supplier}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="warehouse-location-filter" className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500">
+                  <label
+                    htmlFor="warehouse-location-filter"
+                    className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500"
+                  >
                     Warehouse
                   </label>
                   <select
                     id="warehouse-location-filter"
                     value={warehouseFilter}
-                    onChange={(event) => { setWarehouseFilter(event.target.value); setPage(1); }}
+                    onChange={(event) => {
+                      setWarehouseFilter(event.target.value);
+                      setPage(1);
+                    }}
                     className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500"
                   >
                     <option value="">All warehouses</option>
-                    {filterOptions.warehouses.map((warehouse) => <option key={warehouse} value={warehouse}>{warehouse}</option>)}
+                    {filterOptions.warehouses.map((warehouse) => (
+                      <option key={warehouse} value={warehouse}>
+                        {warehouse}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="warehouse-release-filter" className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500">
+                  <label
+                    htmlFor="warehouse-release-filter"
+                    className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500"
+                  >
                     Release status
                   </label>
                   <select
                     id="warehouse-release-filter"
                     value={releaseFilter}
-                    onChange={(event) => { setReleaseFilter(event.target.value as ReleaseStatus | ""); setPage(1); }}
+                    onChange={(event) => {
+                      setReleaseFilter(
+                        event.target.value as ReleaseStatus | "",
+                      );
+                      setPage(1);
+                    }}
                     className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500"
                   >
                     <option value="">All release statuses</option>
                     {RELEASE_STATUSES.map((status) => (
-                      <option key={status} value={status}>{status.replace(/_/g, " ")}</option>
+                      <option key={status} value={status}>
+                        {status.replace(/_/g, " ")}
+                      </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="warehouse-coa-filter" className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500">
+                  <label
+                    htmlFor="warehouse-coa-filter"
+                    className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500"
+                  >
                     COA status
                   </label>
                   <select
                     id="warehouse-coa-filter"
                     value={coaFilter}
-                    onChange={(event) => { setCoaFilter(event.target.value as CoaStatus | ""); setPage(1); }}
+                    onChange={(event) => {
+                      setCoaFilter(event.target.value as CoaStatus | "");
+                      setPage(1);
+                    }}
                     className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500"
                   >
                     <option value="">All COA statuses</option>
                     {COA_STATUSES.map((status) => (
-                      <option key={status} value={status}>{status.replace(/_/g, " ")}</option>
+                      <option key={status} value={status}>
+                        {status.replace(/_/g, " ")}
+                      </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="warehouse-analysis-filter" className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500">
+                  <label
+                    htmlFor="warehouse-analysis-filter"
+                    className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500"
+                  >
                     Analysis status
                   </label>
                   <select
                     id="warehouse-analysis-filter"
                     value={analysisFilter}
-                    onChange={(event) => { setAnalysisFilter(event.target.value as AnalysisStatus | ""); setPage(1); }}
+                    onChange={(event) => {
+                      setAnalysisFilter(
+                        event.target.value as AnalysisStatus | "",
+                      );
+                      setPage(1);
+                    }}
                     className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500"
                   >
                     <option value="">All analysis statuses</option>
                     {ANALYSIS_STATUSES.map((status) => (
-                      <option key={status} value={status}>{status.replace(/_/g, " ")}</option>
+                      <option key={status} value={status}>
+                        {status.replace(/_/g, " ")}
+                      </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="warehouse-coa-expiry-filter" className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500">
+                  <label
+                    htmlFor="warehouse-coa-expiry-filter"
+                    className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500"
+                  >
                     COA expiry
                   </label>
                   <select
                     id="warehouse-coa-expiry-filter"
                     value={coaExpiryFilter}
-                    onChange={(event) => { setCoaExpiryFilter(event.target.value as CoaExpiryFilter | ""); setPage(1); }}
+                    onChange={(event) => {
+                      setCoaExpiryFilter(
+                        event.target.value as CoaExpiryFilter | "",
+                      );
+                      setPage(1);
+                    }}
                     className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500"
                   >
                     <option value="">All COA dates</option>
                     <option value="EXPIRED">Expired</option>
-                    <option value="EXPIRING_SOON">Expires within 30 days</option>
+                    <option value="EXPIRING_SOON">
+                      Expires within 30 days
+                    </option>
                     <option value="MISSING_EXPIRY">Expiry date missing</option>
                   </select>
                 </div>
@@ -595,16 +853,34 @@ export default function WarehousePage() {
                   <input
                     type="checkbox"
                     checked={lowStockOnly}
-                    onChange={(event) => { setLowStockOnly(event.target.checked); setPage(1); }}
+                    onChange={(event) => {
+                      setLowStockOnly(event.target.checked);
+                      setPage(1);
+                    }}
                     className="h-4 w-4 accent-red-500"
                   />
                   Low stock only
                 </label>
               </div>
               {filterOptionsError && (
-                <p className="mt-2 text-xs text-amber-400" role="status">
+                <div
+                  className="mt-2 flex flex-wrap items-center gap-3 text-xs text-amber-400"
+                  role="status"
+                >
                   Supplier/warehouse options unavailable: {filterOptionsError}
-                </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilterOptionsLoading(true);
+                      setFilterOptionsReloadKey((value) => value + 1);
+                    }}
+                    disabled={filterOptionsLoading}
+                    aria-label="Retry loading supplier and warehouse filter options"
+                    className="rounded-md border border-amber-500/40 px-3 py-1.5 font-medium text-amber-300 transition hover:border-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-wait disabled:opacity-50"
+                  >
+                    {filterOptionsLoading ? "Retrying…" : "Try again"}
+                  </button>
+                </div>
               )}
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                 <button
@@ -616,14 +892,28 @@ export default function WarehousePage() {
                   Clear filters
                 </button>
                 <div className="flex items-center gap-3">
-                  {exportError && <p className="text-xs text-red-400" role="alert">{exportError}</p>}
+                  {exportError && (
+                    <p className="text-xs text-red-400" role="alert">
+                      {exportError}
+                    </p>
+                  )}
                   <button
                     type="button"
                     onClick={exportInventoryCsv}
-                    disabled={loading || exporting || !meta?.total || search.trim() !== debouncedSearch}
+                    disabled={
+                      loading ||
+                      exporting ||
+                      !meta?.total ||
+                      search.trim() !== debouncedSearch
+                    }
+                    aria-live="polite"
                     className="rounded-lg border border-zinc-700 px-4 py-2 text-xs font-medium text-zinc-300 transition hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    {exporting ? "Preparing CSV…" : "Export all matching lots"}
+                    {exporting
+                      ? exportProgress?.total
+                        ? `Exporting ${exportProgress.completed} of ${exportProgress.total} lots…`
+                        : "Preparing CSV…"
+                      : "Export all matching lots"}
                   </button>
                 </div>
               </div>
@@ -786,9 +1076,17 @@ export default function WarehousePage() {
               aria-label="Warehouse inventory pages"
               className="mt-4 flex items-center justify-between rounded-xl border border-zinc-800 bg-[#111113] px-5 py-4"
             >
-              <p aria-live="polite" aria-atomic="true" className="text-sm text-zinc-500">
-                Page <span className="font-medium text-zinc-200">{meta.page}</span> of{" "}
-                <span className="font-medium text-zinc-200">{meta.totalPages}</span>
+              <p
+                aria-live="polite"
+                aria-atomic="true"
+                className="text-sm text-zinc-500"
+              >
+                Page{" "}
+                <span className="font-medium text-zinc-200">{meta.page}</span>{" "}
+                of{" "}
+                <span className="font-medium text-zinc-200">
+                  {meta.totalPages}
+                </span>
               </p>
               <div className="flex gap-2">
                 <button
@@ -823,7 +1121,8 @@ export default function WarehousePage() {
             <div className="border-b border-zinc-800 px-6 py-5">
               <p className="text-lg font-semibold">Recent stock movements</p>
               <p className="mt-1 text-sm text-zinc-500">
-                Latest movements across active lots, newest first. Select a lot to view its full history.
+                Latest movements across active lots, newest first. Select a lot
+                to view its full history.
               </p>
             </div>
 
@@ -832,7 +1131,10 @@ export default function WarehousePage() {
                 Loading stock movements...
               </p>
             ) : movementsError ? (
-              <p className="px-6 py-12 text-center text-sm text-red-400" role="alert">
+              <p
+                className="px-6 py-12 text-center text-sm text-red-400"
+                role="alert"
+              >
                 {movementsError}
               </p>
             ) : recentMovements.length === 0 ? (
@@ -893,7 +1195,9 @@ export default function WarehousePage() {
                           </td>
                           <td className="px-6 py-4 text-sm text-zinc-200">
                             {movement.quantity}{" "}
-                            <span className="text-zinc-500">{movement.unit}</span>
+                            <span className="text-zinc-500">
+                              {movement.unit}
+                            </span>
                           </td>
                           <td className="px-6 py-4 font-mono text-sm text-zinc-400">
                             {movement.referenceNo?.trim() || "—"}
@@ -944,5 +1248,23 @@ export default function WarehousePage() {
         </>
       )}
     </section>
+  );
+}
+
+export default function WarehousePage() {
+  return (
+    <Suspense
+      fallback={
+        <div
+          aria-busy="true"
+          className="flex min-h-[60vh] items-center justify-center text-sm text-zinc-500"
+          role="status"
+        >
+          Loading warehouse…
+        </div>
+      }
+    >
+      <WarehouseContent />
+    </Suspense>
   );
 }

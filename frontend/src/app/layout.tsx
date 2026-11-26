@@ -5,6 +5,10 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Atlas Factory OS",
   description: "AI Powered Factory Operating System",
+  robots: {
+    index: false,
+    follow: false,
+  },
 };
 
 export default function RootLayout({

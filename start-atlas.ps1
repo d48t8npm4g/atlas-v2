@@ -17,6 +17,37 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
   throw "Docker Desktop is required. Start Docker Desktop, then run this command again."
 }
 
+$dockerReady = $false
+$dockerInfo = $null
+$dockerInfoLines = @()
+for ($attempt = 0; $attempt -lt 15; $attempt++) {
+  $dockerInfo = & docker info --format '{{.ServerVersion}}' 2>&1
+  $dockerInfoLines = @(
+    $dockerInfo |
+      ForEach-Object { "$_".Trim() } |
+      Where-Object { $_ }
+  )
+  if ($LASTEXITCODE -eq 0 -and $dockerInfo) {
+    $dockerReady = $true
+    break
+  }
+  if ($dockerInfoLines -match '(?i)permission denied|access is denied') {
+    break
+  }
+  if ($attempt -lt 14) {
+    Start-Sleep -Seconds 2
+  }
+}
+
+if (-not $dockerReady) {
+  $detail = if ($dockerInfoLines.Count -gt 0) {
+    $dockerInfoLines[0]
+  } else {
+    "Docker Engine did not respond."
+  }
+  throw "Docker Desktop's Linux Engine is not ready or is inaccessible. Wait until Docker Desktop shows that the Engine is running, then run .\start-atlas.ps1 again. You do not need to start Atlas containers one by one.`n$detail"
+}
+
 $composeArgs = @(
   "compose",
   "--env-file", $backendEnv,
@@ -66,6 +97,55 @@ function Test-AtlasFrontend {
 if (-not (Test-AtlasFrontend)) {
   if (-not (Test-Path -LiteralPath (Join-Path $frontendRoot "package.json") -PathType Leaf)) {
     throw "Atlas frontend files are missing: $frontendRoot"
+  }
+
+  $nodeCommand = Get-Command node -ErrorAction SilentlyContinue
+  if (-not $nodeCommand) {
+    throw "Node.js 20.19.0 or newer is required to start the frontend. Install Node.js and reopen PowerShell."
+  }
+
+  $nodeVersionOutput = & $nodeCommand.Source --version 2>&1
+  if (
+    $LASTEXITCODE -ne 0 -or
+    "$nodeVersionOutput" -notmatch '^v?(?<version>\d+\.\d+\.\d+)'
+  ) {
+    throw "Could not read the Node.js version. Reinstall Node.js 20.19.0 or newer, then reopen PowerShell."
+  }
+  $nodeVersion = [version]$Matches.version
+  if ($nodeVersion -lt [version]"20.19.0") {
+    throw "Node.js 20.19.0 or newer is required to start the frontend. Current version: $nodeVersion"
+  }
+
+  if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
+    throw "npm.cmd was not found on PATH. Repair the Node.js installation, then reopen PowerShell."
+  }
+
+  $frontendListenerPids = @()
+  try {
+    $frontendListenerPids = @(
+      Get-NetTCPConnection -State Listen -LocalPort 3000 -ErrorAction Stop |
+        Select-Object -ExpandProperty OwningProcess -Unique
+    )
+  } catch {
+    $frontendListenerPids = @()
+  }
+
+  $frontendListenerDetails = @(
+    $frontendListenerPids |
+      Where-Object { $_ -gt 0 -and $_ -ne $PID } |
+      ForEach-Object {
+        $listenerProcessId = $_
+        $listenerProcess = Get-Process -Id $listenerProcessId -ErrorAction SilentlyContinue
+        if ($listenerProcess) {
+          "$($listenerProcess.ProcessName) (PID $listenerProcessId)"
+        } else {
+          "PID $listenerProcessId"
+        }
+      }
+  )
+  if ($frontendListenerDetails.Count -gt 0) {
+    $owners = $frontendListenerDetails -join ", "
+    throw "Port 3000 is already in use by $owners, and it is not serving Atlas. Stop that process manually, then run .\start-atlas.ps1 again. No process was stopped."
   }
 
   $frontendLog = Join-Path $env:TEMP "atlas-frontend.log"

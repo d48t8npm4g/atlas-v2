@@ -36,6 +36,7 @@ export default function SearchBar({
         <input
           type="search"
           value={value}
+          maxLength={100}
           onChange={(event) => onChange(event.target.value)}
           placeholder={placeholder}
           aria-label="Search raw materials"

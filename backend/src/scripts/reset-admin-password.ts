@@ -1,55 +1,55 @@
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
-import { createInterface } from "node:readline/promises";
-import { stdin, stdout } from "node:process";
-import { randomBytes } from "node:crypto";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient, UserRole } from "../generated/prisma/client.js";
-import * as argon2 from "argon2";
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import { stdin, stdout } from 'node:process';
+import { randomBytes } from 'node:crypto';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient, UserRole } from '../generated/prisma/client.js';
+import * as argon2 from 'argon2';
 
 function loadEnvFileIfPresent(): void {
-  const envPath = resolve(process.cwd(), ".env");
+  const envPath = resolve(process.cwd(), '.env');
   if (existsSync(envPath)) process.loadEnvFile(envPath);
 }
 
 function askHidden(question: string): Promise<string> {
-  if (!stdin.isTTY || typeof stdin.setRawMode !== "function") {
+  if (!stdin.isTTY || typeof stdin.setRawMode !== 'function') {
     return Promise.reject(
-      new Error("Run this command from an interactive terminal."),
+      new Error('Run this command from an interactive terminal.'),
     );
   }
 
   return new Promise((resolvePrompt, rejectPrompt) => {
-    let value = "";
+    let value = '';
     const cleanup = () => {
-      stdin.removeListener("data", onData);
+      stdin.removeListener('data', onData);
       stdin.setRawMode(false);
       stdin.pause();
     };
     const onData = (chunk: Buffer) => {
-      for (const character of chunk.toString("utf8")) {
-        if (character === "\u0003") {
+      for (const character of chunk.toString('utf8')) {
+        if (character === '\u0003') {
           cleanup();
-          stdout.write("\n");
-          rejectPrompt(new Error("Cancelled."));
+          stdout.write('\n');
+          rejectPrompt(new Error('Cancelled.'));
           return;
         }
-        if (character === "\r" || character === "\n") {
+        if (character === '\r' || character === '\n') {
           cleanup();
-          stdout.write("\n");
+          stdout.write('\n');
           resolvePrompt(value);
           return;
         }
-        if (character === "\u0008" || character === "\u007f") {
+        if (character === '\u0008' || character === '\u007f') {
           if (value.length > 0) {
             value = value.slice(0, -1);
-            stdout.write("\b \b");
+            stdout.write('\b \b');
           }
           continue;
         }
-        if (character >= " ") {
+        if (character >= ' ') {
           value += character;
-          stdout.write("*");
+          stdout.write('*');
         }
       }
     };
@@ -57,7 +57,7 @@ function askHidden(question: string): Promise<string> {
     stdout.write(question);
     stdin.setRawMode(true);
     stdin.resume();
-    stdin.on("data", onData);
+    stdin.on('data', onData);
   });
 }
 
@@ -65,7 +65,7 @@ async function main(): Promise<void> {
   loadEnvFileIfPresent();
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
-    throw new Error("DATABASE_URL is required to connect to PostgreSQL.");
+    throw new Error('DATABASE_URL is required to connect to PostgreSQL.');
   }
 
   const prisma = new PrismaClient({
@@ -73,13 +73,13 @@ async function main(): Promise<void> {
   });
 
   try {
-    const generateTemporaryPassword = process.argv.includes("--generate-temp");
-    const emailArgumentIndex = process.argv.indexOf("--email");
+    const generateTemporaryPassword = process.argv.includes('--generate-temp');
+    const emailArgumentIndex = process.argv.indexOf('--email');
     if (
       generateTemporaryPassword &&
       (emailArgumentIndex < 0 || !process.argv[emailArgumentIndex + 1])
     ) {
-      throw new Error("Pass the admin email with --email.");
+      throw new Error('Pass the admin email with --email.');
     }
     const email = generateTemporaryPassword
       ? process.argv[emailArgumentIndex + 1].trim().toLowerCase()
@@ -88,7 +88,7 @@ async function main(): Promise<void> {
     let targetEmail = email;
     if (!targetEmail) {
       const prompts = createInterface({ input: stdin, output: stdout });
-      targetEmail = (await prompts.question("Admin email to recover: "))
+      targetEmail = (await prompts.question('Admin email to recover: '))
         .trim()
         .toLowerCase();
       prompts.close();
@@ -96,27 +96,27 @@ async function main(): Promise<void> {
 
     const user = await prisma.user.findFirst({
       where: {
-        email: { equals: targetEmail, mode: "insensitive" },
+        email: { equals: targetEmail, mode: 'insensitive' },
         role: UserRole.ADMIN,
         isActive: true,
       },
       select: { id: true, email: true },
     });
     if (!user) {
-      throw new Error("No active admin account matches that email.");
+      throw new Error('No active admin account matches that email.');
     }
 
     const password = generateTemporaryPassword
-      ? randomBytes(24).toString("base64url")
-      : await askHidden("New password (12+ characters): ");
+      ? randomBytes(24).toString('base64url')
+      : await askHidden('New password (12-128 characters): ');
     const confirmation = generateTemporaryPassword
       ? password
-      : await askHidden("Confirm new password: ");
-    if (password.length < 12) {
-      throw new Error("Password must be at least 12 characters long.");
+      : await askHidden('Confirm new password: ');
+    if (password.length < 12 || password.length > 128) {
+      throw new Error('Password must be between 12 and 128 characters long.');
     }
     if (password !== confirmation) {
-      throw new Error("Passwords do not match.");
+      throw new Error('Passwords do not match.');
     }
 
     await prisma.$transaction([
@@ -131,13 +131,13 @@ async function main(): Promise<void> {
       prisma.auditLog.create({
         data: {
           actorId: null,
-          action: "ADMIN_PASSWORD_RECOVERY",
-          entityType: "USER",
+          action: 'ADMIN_PASSWORD_RECOVERY',
+          entityType: 'USER',
           entityId: user.id,
           after: {
             method: generateTemporaryPassword
-              ? "GENERATED_TEMPORARY"
-              : "LOCAL_CLI",
+              ? 'GENERATED_TEMPORARY'
+              : 'LOCAL_CLI',
           },
         },
       }),
@@ -148,7 +148,9 @@ async function main(): Promise<void> {
         `Temporary password (shown once; change it after signing in): ${password}\n`,
       );
     } else {
-      stdout.write(`Admin password updated for ${user.email}. Sign in again.\n`);
+      stdout.write(
+        `Admin password updated for ${user.email}. Sign in again.\n`,
+      );
     }
   } finally {
     await prisma.$disconnect();
@@ -156,7 +158,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  const message = error instanceof Error ? error.message : "Password reset failed.";
+  const message =
+    error instanceof Error ? error.message : 'Password reset failed.';
   console.error(`Admin password recovery failed: ${message}`);
   process.exitCode = 1;
 });

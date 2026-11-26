@@ -6,14 +6,15 @@
     "dev": "next dev --webpack",
     "build": "next build --webpack",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:unit": "node --test src/lib/auth-return-to.test.mjs src/lib/decimal-quantity.test.mjs src/lib/stock-movement-preview.test.mjs src/app/production/outputVariance.test.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.5.7",
     "lucide-react": "^1.26.0",
-    "next": "^16.4.4",
-    "react": "19.2.4",
-    "react-dom": "19.2.4",
+    "next": "^16.4.5",
+    "react": "19.2.9",
+    "react-dom": "19.2.9",
     "react-hook-form": "^7.83.0",
     "zod": "^4.6.7"
   },
@@ -23,7 +24,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "^16.4.4",
+    "eslint-config-next": "^16.4.5",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

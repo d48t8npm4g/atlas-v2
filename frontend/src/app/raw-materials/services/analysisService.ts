@@ -1,11 +1,9 @@
-import { API_BASE_URL, apiFetch } from "@/lib/api";
+import { API_BASE_URL, apiFetch, readApiResponse } from "@/lib/api";
+import { isPaginatedData, type PaginatedData } from "@/lib/pagination";
 
 const API_URL = `${API_BASE_URL}/raw-materials`;
 
-export type AnalysisStatus =
-  | "WAITING"
-  | "IN_PROGRESS"
-  | "COMPLETED";
+export type AnalysisStatus = "WAITING" | "IN_PROGRESS" | "COMPLETED";
 
 export interface LabAnalysis {
   id: string;
@@ -27,6 +25,17 @@ export interface LabAnalysis {
   updatedAt: string;
 }
 
+export interface AnalysisSummary {
+  total: number;
+  waiting: number;
+  inProgress: number;
+  completed: number;
+}
+
+export interface AnalysisPage extends PaginatedData<LabAnalysis> {
+  summary: AnalysisSummary;
+}
+
 export interface CreateAnalysisData {
   analysisNo?: string;
   laboratory?: string;
@@ -37,81 +46,163 @@ export interface CreateAnalysisData {
 }
 
 export interface UpdateAnalysisData {
-  analysisNo?: string;
-  laboratory?: string;
-  analyst?: string;
-  analysisDate?: string;
-  resultSummary?: string;
-  results?: Record<string, unknown>;
+  analysisNo?: string | null;
+  laboratory?: string | null;
+  analyst?: string | null;
+  analysisDate?: string | null;
+  resultSummary?: string | null;
+  results?: Record<string, unknown> | null;
 }
 
-async function handleResponse<T>(
-  response: Response,
-  operation: string,
-): Promise<T> {
-  if (!response.ok) {
-    const text = await response.text();
+const ANALYSIS_STATUSES = new Set<AnalysisStatus>([
+  "WAITING",
+  "IN_PROGRESS",
+  "COMPLETED",
+]);
 
-    let message = text;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
-    try {
-      const errorData = JSON.parse(text);
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
 
-      if (Array.isArray(errorData?.message)) {
-        message = errorData.message.join(", ");
-      } else if (errorData?.message) {
-        message = errorData.message;
-      }
-    } catch {
-      // Response JSON değilse text kullanılacak.
-    }
+function isNullableDate(value: unknown): value is string | null {
+  return (
+    isNullableString(value) &&
+    (value === null || Number.isFinite(Date.parse(value)))
+  );
+}
 
-    throw new Error(
-      `${operation} failed. HTTP ${response.status}: ${message}`,
-    );
+function isLabAnalysis(value: unknown): value is LabAnalysis {
+  if (!isRecord(value)) return false;
+
+  return (
+    typeof value.id === "string" &&
+    value.id.trim().length > 0 &&
+    typeof value.rawMaterialId === "string" &&
+    value.rawMaterialId.trim().length > 0 &&
+    isNullableString(value.analysisNo) &&
+    isNullableString(value.laboratory) &&
+    isNullableString(value.analyst) &&
+    typeof value.status === "string" &&
+    ANALYSIS_STATUSES.has(value.status as AnalysisStatus) &&
+    isNullableDate(value.analysisDate) &&
+    isNullableDate(value.completedAt) &&
+    isNullableString(value.resultSummary) &&
+    (value.results === null || isRecord(value.results)) &&
+    typeof value.createdAt === "string" &&
+    Number.isFinite(Date.parse(value.createdAt)) &&
+    typeof value.updatedAt === "string" &&
+    Number.isFinite(Date.parse(value.updatedAt))
+  );
+}
+
+function isAnalysisPage(value: unknown): value is AnalysisPage {
+  if (!isRecord(value) || !isPaginatedData(value) || !isRecord(value.summary)) {
+    return false;
+  }
+  const { total: summaryTotal, waiting, inProgress, completed } = value.summary;
+  if (
+    typeof summaryTotal !== "number" ||
+    !Number.isSafeInteger(summaryTotal) ||
+    summaryTotal < 0 ||
+    typeof waiting !== "number" ||
+    !Number.isSafeInteger(waiting) ||
+    waiting < 0 ||
+    typeof inProgress !== "number" ||
+    !Number.isSafeInteger(inProgress) ||
+    inProgress < 0 ||
+    typeof completed !== "number" ||
+    !Number.isSafeInteger(completed) ||
+    completed < 0
+  ) {
+    return false;
   }
 
-  if (response.status === 204) {
-    return undefined as T;
-  }
+  const ids = new Set<string>();
+  return (
+    value.data.every((analysis) => {
+      if (!isLabAnalysis(analysis) || ids.has(analysis.id)) return false;
+      ids.add(analysis.id);
+      return true;
+    }) &&
+    waiting + inProgress + completed === summaryTotal &&
+    value.meta.total <= summaryTotal
+  );
+}
 
-  return response.json() as Promise<T>;
+function isDeleteResult(
+  value: unknown,
+): value is { success: boolean; message: string } {
+  return (
+    isRecord(value) &&
+    typeof value.success === "boolean" &&
+    typeof value.message === "string"
+  );
+}
+
+function analysisUrl(rawMaterialId: string, analysisId?: string) {
+  const materialPath = encodeURIComponent(rawMaterialId);
+  return analysisId !== undefined
+    ? `${API_URL}/${materialPath}/analysis/${encodeURIComponent(analysisId)}`
+    : `${API_URL}/${materialPath}/analysis`;
+}
+
+export async function getAnalysesPage(
+  rawMaterialId: string,
+  page = 1,
+  limit = 25,
+  options: {
+    search?: string;
+    status?: AnalysisStatus;
+    signal?: AbortSignal;
+  } = {},
+): Promise<AnalysisPage> {
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+  });
+  const search = options.search?.trim();
+  if (search) params.set("search", search);
+  if (options.status) params.set("status", options.status);
+  const url = `${analysisUrl(rawMaterialId)}?${params.toString()}`;
+  const response = await apiFetch(url, {
+    method: "GET",
+    cache: "no-store",
+    signal: options.signal,
+  });
+
+  return readApiResponse(response, "Get analyses", isAnalysisPage);
 }
 
 export async function getAnalyses(
   rawMaterialId: string,
 ): Promise<LabAnalysis[]> {
-  const url = `${API_URL}/${rawMaterialId}/analysis`;
-  const response = await apiFetch(url, {
-    method: "GET",
-    cache: "no-store",
-  });
-
-  return handleResponse<LabAnalysis[]>(response, "Get analyses");
+  const result = await getAnalysesPage(rawMaterialId, 1, 25);
+  return result.data;
 }
 
 export async function getAnalysis(
   rawMaterialId: string,
   analysisId: string,
 ): Promise<LabAnalysis> {
-  const url = `${API_URL}/${rawMaterialId}/analysis/${analysisId}`;
+  const url = analysisUrl(rawMaterialId, analysisId);
 
   const response = await apiFetch(url, {
     method: "GET",
     cache: "no-store",
   });
 
-  return handleResponse<LabAnalysis>(
-    response,
-    "Get analysis",
-  );
+  return readApiResponse<LabAnalysis>(response, "Get analysis", isLabAnalysis);
 }
 
 export async function createAnalysis(
   rawMaterialId: string,
   data: CreateAnalysisData,
 ): Promise<LabAnalysis> {
-  const url = `${API_URL}/${rawMaterialId}/analysis`;
+  const url = analysisUrl(rawMaterialId);
 
   const response = await apiFetch(url, {
     method: "POST",
@@ -121,9 +212,10 @@ export async function createAnalysis(
     body: JSON.stringify(data),
   });
 
-  return handleResponse<LabAnalysis>(
+  return readApiResponse<LabAnalysis>(
     response,
     "Create analysis",
+    isLabAnalysis,
   );
 }
 
@@ -132,7 +224,7 @@ export async function updateAnalysis(
   analysisId: string,
   data: UpdateAnalysisData,
 ): Promise<LabAnalysis> {
-  const url = `${API_URL}/${rawMaterialId}/analysis/${analysisId}`;
+  const url = analysisUrl(rawMaterialId, analysisId);
 
   const response = await apiFetch(url, {
     method: "PUT",
@@ -142,9 +234,10 @@ export async function updateAnalysis(
     body: JSON.stringify(data),
   });
 
-  return handleResponse<LabAnalysis>(
+  return readApiResponse<LabAnalysis>(
     response,
     "Update analysis",
+    isLabAnalysis,
   );
 }
 
@@ -153,7 +246,7 @@ export async function updateAnalysisStatus(
   analysisId: string,
   status: AnalysisStatus,
 ): Promise<LabAnalysis> {
-  const url = `${API_URL}/${rawMaterialId}/analysis/${analysisId}/status`;
+  const url = `${analysisUrl(rawMaterialId, analysisId)}/status`;
 
   const response = await apiFetch(url, {
     method: "PUT",
@@ -165,9 +258,10 @@ export async function updateAnalysisStatus(
     }),
   });
 
-  return handleResponse<LabAnalysis>(
+  return readApiResponse<LabAnalysis>(
     response,
     "Update analysis status",
+    isLabAnalysis,
   );
 }
 
@@ -178,17 +272,11 @@ export async function deleteAnalysis(
   success: boolean;
   message: string;
 }> {
-  const url = `${API_URL}/${rawMaterialId}/analysis/${analysisId}`;
+  const url = analysisUrl(rawMaterialId, analysisId);
 
   const response = await apiFetch(url, {
     method: "DELETE",
   });
 
-  return handleResponse<{
-    success: boolean;
-    message: string;
-  }>(
-    response,
-    "Delete analysis",
-  );
+  return readApiResponse(response, "Delete analysis", isDeleteResult);
 }

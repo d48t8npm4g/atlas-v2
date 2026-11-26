@@ -1,0 +1,92 @@
+name: Atlas CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atlas-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: atlas
+          POSTGRES_PASSWORD: atlas-e2e-password
+          POSTGRES_DB: atlas_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U atlas -d atlas_e2e"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://atlas:atlas-e2e-password@localhost:5432/atlas_e2e?schema=public
+      E2E_DATABASE_URL: postgresql://atlas:atlas-e2e-password@localhost:5432/atlas_e2e?schema=public
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci --no-audit
+      - name: Generate Prisma client
+        working-directory: backend
+        run: npx prisma generate
+      - name: Apply migrations to isolated E2E database
+        working-directory: backend
+        run: npx prisma migrate deploy
+      - name: Lint backend
+        working-directory: backend
+        run: npm run lint -- --max-warnings 0
+      - name: Typecheck backend
+        working-directory: backend
+        run: npx tsc --noEmit --incremental false
+      - name: Run backend unit tests
+        working-directory: backend
+        run: npm test -- --runInBand
+      - name: Run API and database E2E tests
+        working-directory: backend
+        run: npm run test:e2e -- --runInBand
+      - name: Build backend
+        working-directory: backend
+        run: npm run build
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit
+      - name: Lint frontend
+        working-directory: frontend
+        run: npm run lint -- --max-warnings 0
+      - name: Typecheck frontend
+        working-directory: frontend
+        run: npx tsc --noEmit
+      - name: Run frontend unit tests
+        working-directory: frontend
+        run: npm run test:unit
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build

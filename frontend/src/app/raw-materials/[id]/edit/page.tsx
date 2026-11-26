@@ -1,11 +1,6 @@
 "use client";
 
-import {
-  useEffect,
-  useState,
-  ChangeEvent,
-  FormEvent,
-} from "react";
+import { useEffect, useRef, useState, ChangeEvent, FormEvent } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 
@@ -18,7 +13,7 @@ import {
 
 type FormState = Omit<
   RawMaterial,
-  "id" | "quantity" | "remaining"
+  "id" | "quantity" | "remaining" | "coaStatus" | "analysisStatus"
 > & {
   quantity: string;
   remaining: string;
@@ -39,8 +34,6 @@ const INITIAL_FORM: FormState = {
   quantity: "",
   remaining: "",
   unit: "",
-  coaStatus: "PENDING",
-  analysisStatus: "WAITING",
   adjustmentReason: "",
 };
 
@@ -54,9 +47,7 @@ function FieldLabel({
   return (
     <label className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-500">
       {children}
-      {required && (
-        <span className="ml-1 text-amber-400">*</span>
-      )}
+      {required && <span className="ml-1 text-amber-400">*</span>}
     </label>
   );
 }
@@ -64,42 +55,52 @@ function FieldLabel({
 const inputClass =
   "w-full rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-3 text-sm text-zinc-200 outline-none transition placeholder:text-zinc-700 focus:border-amber-500 focus:ring-1 focus:ring-amber-500/20";
 
-const selectClass =
-  "w-full rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-3 text-sm text-zinc-200 outline-none transition focus:border-amber-500 focus:ring-1 focus:ring-amber-500/20";
-
 export default function EditRawMaterialPage() {
   const params = useParams();
   const router = useRouter();
-  const { canWrite, loading: userLoading } = useCurrentUser();
+  const { canManageRawMaterials, loading: userLoading } = useCurrentUser();
 
   const id = params?.id as string;
 
-  const [form, setForm] =
-    useState<FormState>(INITIAL_FORM);
-  const [stockSnapshot, setStockSnapshot] =
-    useState<StockSnapshot | null>(null);
+  const [form, setForm] = useState<FormState>(INITIAL_FORM);
+  const [stockSnapshot, setStockSnapshot] = useState<StockSnapshot | null>(
+    null,
+  );
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const saveInFlightRef = useRef(false);
+  const redirectTimeoutRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (redirectTimeoutRef.current !== null) {
+        window.clearTimeout(redirectTimeoutRef.current);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
-    if (!userLoading && !canWrite) router.replace("/raw-materials");
-  }, [canWrite, router, userLoading]);
+    if (!userLoading && !canManageRawMaterials)
+      router.replace("/raw-materials");
+  }, [canManageRawMaterials, router, userLoading]);
 
   useEffect(() => {
     if (!id) return;
 
     let active = true;
+    const controller = new AbortController();
 
     async function loadRawMaterial() {
       setLoading(true);
       setError("");
 
       try {
-        const data = await getRawMaterial(id);
+        const data = await getRawMaterial(id, controller.signal);
 
         if (!active) return;
 
@@ -111,8 +112,6 @@ export default function EditRawMaterialPage() {
           quantity: String(data.quantity),
           remaining: String(data.remaining),
           unit: data.unit,
-          coaStatus: data.coaStatus,
-          analysisStatus: data.analysisStatus,
           adjustmentReason: "",
         });
         setStockSnapshot({
@@ -120,12 +119,7 @@ export default function EditRawMaterialPage() {
           remaining: data.remaining,
           unit: data.unit,
         });
-      } catch (err) {
-        console.error(
-          "Failed to load raw material:",
-          err,
-        );
-
+      } catch {
         if (!active) return;
 
         setError(
@@ -142,6 +136,7 @@ export default function EditRawMaterialPage() {
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [id]);
 
@@ -158,10 +153,9 @@ export default function EditRawMaterialPage() {
     }));
   }
 
-  async function handleSubmit(
-    event: FormEvent<HTMLFormElement>,
-  ) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saveInFlightRef.current) return;
 
     setError("");
     setSuccess("");
@@ -191,21 +185,29 @@ export default function EditRawMaterialPage() {
       return;
     }
 
+    const overLimit = (
+      [
+        ["Lot number", form.lotNo, 100],
+        ["Material name", form.name, 200],
+        ["Supplier", form.supplier, 200],
+        ["Warehouse", form.warehouse, 100],
+        ["Unit", form.unit, 24],
+      ] as const
+    ).find(([, value, limit]) => value.length > limit);
+    if (overLimit) {
+      setError(`${overLimit[0]} cannot exceed ${overLimit[2]} characters.`);
+      return;
+    }
+
     const quantity = Number(form.quantity);
     const remaining = Number(form.remaining);
 
-    if (
-      form.quantity === "" ||
-      Number.isNaN(quantity)
-    ) {
+    if (form.quantity === "" || !Number.isFinite(quantity)) {
       setError("Quantity is required.");
       return;
     }
 
-    if (
-      form.remaining === "" ||
-      Number.isNaN(remaining)
-    ) {
+    if (form.remaining === "" || !Number.isFinite(remaining)) {
       setError("Remaining quantity is required.");
       return;
     }
@@ -229,16 +231,18 @@ export default function EditRawMaterialPage() {
 
     const inventoryChanged = Boolean(
       stockSnapshot &&
-        (quantity !== stockSnapshot.quantity ||
-          remaining !== stockSnapshot.remaining ||
-          form.unit.trim() !== stockSnapshot.unit),
+      (quantity !== stockSnapshot.quantity ||
+        remaining !== stockSnapshot.remaining ||
+        form.unit.trim() !== stockSnapshot.unit),
     );
     if (inventoryChanged && !form.adjustmentReason.trim()) {
       setError("Explain why the stock quantity or unit is changing.");
       return;
     }
 
+    let saved = false;
     try {
+      saveInFlightRef.current = true;
       setSaving(true);
 
       const updateData = {
@@ -249,19 +253,17 @@ export default function EditRawMaterialPage() {
         quantity,
         remaining,
         unit: form.unit.trim(),
-        coaStatus: form.coaStatus,
-        analysisStatus: form.analysisStatus,
         ...(inventoryChanged
           ? { adjustmentReason: form.adjustmentReason.trim() }
           : {}),
       };
       await updateRawMaterial(id, updateData);
+      saved = true;
 
-      setSuccess(
-        "Raw material updated successfully.",
-      );
+      setSuccess("Raw material updated successfully.");
 
-      setTimeout(() => {
+      redirectTimeoutRef.current = window.setTimeout(() => {
+        redirectTimeoutRef.current = null;
         router.push(`/raw-materials/${id}`);
       }, 700);
     } catch (err) {
@@ -271,7 +273,10 @@ export default function EditRawMaterialPage() {
           : "The raw material could not be updated.",
       );
     } finally {
-      setSaving(false);
+      if (!saved) {
+        setSaving(false);
+        saveInFlightRef.current = false;
+      }
     }
   }
 
@@ -282,9 +287,7 @@ export default function EditRawMaterialPage() {
           <div className="flex flex-col items-center gap-4">
             <div className="h-9 w-9 motion-safe:animate-spin rounded-full border-2 border-zinc-700 border-t-amber-400" />
 
-            <p className="text-sm text-zinc-500">
-              Loading raw material...
-            </p>
+            <p className="text-sm text-zinc-500">Loading raw material...</p>
           </div>
         </div>
       </div>
@@ -304,9 +307,7 @@ export default function EditRawMaterialPage() {
               Unable to load raw material
             </h1>
 
-            <p className="mt-2 text-sm leading-6 text-zinc-500">
-              {error}
-            </p>
+            <p className="mt-2 text-sm leading-6 text-zinc-500">{error}</p>
 
             <Link
               href="/raw-materials"
@@ -320,35 +321,23 @@ export default function EditRawMaterialPage() {
     );
   }
 
-  const quantityNumber =
-    form.quantity === ""
-      ? 0
-      : Number(form.quantity);
+  const quantityNumber = form.quantity === "" ? 0 : Number(form.quantity);
 
-  const remainingNumber =
-    form.remaining === ""
-      ? 0
-      : Number(form.remaining);
+  const remainingNumber = form.remaining === "" ? 0 : Number(form.remaining);
 
   const remainingPercentage =
     quantityNumber > 0
-      ? Math.min(
-          Math.max(
-            (remainingNumber / quantityNumber) * 100,
-            0,
-          ),
-          100,
-        )
+      ? Math.min(Math.max((remainingNumber / quantityNumber) * 100, 0), 100)
       : 0;
 
   const stockNeedsReason = Boolean(
     stockSnapshot &&
-      (quantityNumber !== stockSnapshot.quantity ||
-        remainingNumber !== stockSnapshot.remaining ||
-        form.unit.trim() !== stockSnapshot.unit),
+    (quantityNumber !== stockSnapshot.quantity ||
+      remainingNumber !== stockSnapshot.remaining ||
+      form.unit.trim() !== stockSnapshot.unit),
   );
 
-  if (userLoading || !canWrite) return null;
+  if (userLoading || !canManageRawMaterials) return null;
 
   return (
     <div className="text-white">
@@ -373,9 +362,7 @@ export default function EditRawMaterialPage() {
 
           <span className="text-zinc-700">/</span>
 
-          <span className="text-zinc-300">
-            Edit
-          </span>
+          <span className="text-zinc-300">Edit</span>
         </div>
 
         {/* Header */}
@@ -390,8 +377,8 @@ export default function EditRawMaterialPage() {
             </h1>
 
             <p className="mt-2 text-sm text-zinc-500">
-              Update the inventory and quality information for this
-              raw material.
+              Update the inventory and quality information for this raw
+              material.
             </p>
           </div>
 
@@ -405,13 +392,19 @@ export default function EditRawMaterialPage() {
 
         {/* Alerts */}
         {error && (
-          <div role="alert" className="mb-6 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+          <div
+            role="alert"
+            className="mb-6 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400"
+          >
             {error}
           </div>
         )}
 
         {success && (
-          <div role="status" className="mb-6 rounded-xl border border-green-500/20 bg-green-500/10 px-4 py-3 text-sm text-green-400">
+          <div
+            role="status"
+            className="mb-6 rounded-xl border border-green-500/20 bg-green-500/10 px-4 py-3 text-sm text-green-400"
+          >
             {success}
           </div>
         )}
@@ -431,13 +424,13 @@ export default function EditRawMaterialPage() {
 
             <div className="grid gap-6 p-6 md:grid-cols-2">
               <div>
-                <FieldLabel required>
-                  Lot No
-                </FieldLabel>
+                <FieldLabel required>Lot No</FieldLabel>
 
                 <input
                   name="lotNo"
                   value={form.lotNo}
+                  maxLength={100}
+                  disabled={saving}
                   onChange={handleChange}
                   placeholder="e.g. HP-2026-001"
                   className={inputClass}
@@ -445,13 +438,13 @@ export default function EditRawMaterialPage() {
               </div>
 
               <div>
-                <FieldLabel required>
-                  Material Name
-                </FieldLabel>
+                <FieldLabel required>Material Name</FieldLabel>
 
                 <input
                   name="name"
                   value={form.name}
+                  maxLength={200}
+                  disabled={saving}
                   onChange={handleChange}
                   placeholder="e.g. Ham Propolis"
                   className={inputClass}
@@ -459,13 +452,13 @@ export default function EditRawMaterialPage() {
               </div>
 
               <div>
-                <FieldLabel required>
-                  Supplier
-                </FieldLabel>
+                <FieldLabel required>Supplier</FieldLabel>
 
                 <input
                   name="supplier"
                   value={form.supplier}
+                  maxLength={200}
+                  disabled={saving}
                   onChange={handleChange}
                   placeholder="Supplier name"
                   className={inputClass}
@@ -473,13 +466,13 @@ export default function EditRawMaterialPage() {
               </div>
 
               <div>
-                <FieldLabel required>
-                  Warehouse
-                </FieldLabel>
+                <FieldLabel required>Warehouse</FieldLabel>
 
                 <input
                   name="warehouse"
                   value={form.warehouse}
+                  maxLength={100}
+                  disabled={saving}
                   onChange={handleChange}
                   placeholder="e.g. A-01"
                   className={inputClass}
@@ -487,19 +480,20 @@ export default function EditRawMaterialPage() {
               </div>
 
               <div>
-                <FieldLabel required>
-                  Unit
-                </FieldLabel>
+                <FieldLabel required>Unit</FieldLabel>
 
                 <input
                   name="unit"
                   value={form.unit}
+                  maxLength={24}
+                  disabled={saving}
                   onChange={handleChange}
                   placeholder="e.g. kg"
                   className={inputClass}
                 />
                 <p className="mt-2 text-xs leading-5 text-zinc-500">
-                  Changing the unit is blocked after stock movements exist so the recorded history stays consistent.
+                  Changing the unit is blocked after stock movements exist so
+                  the recorded history stays consistent.
                 </p>
               </div>
             </div>
@@ -519,9 +513,7 @@ export default function EditRawMaterialPage() {
 
             <div className="grid gap-6 p-6 md:grid-cols-2">
               <div>
-                <FieldLabel required>
-                  Original Quantity
-                </FieldLabel>
+                <FieldLabel required>Original Quantity</FieldLabel>
 
                 <div className="relative">
                   <input
@@ -530,6 +522,7 @@ export default function EditRawMaterialPage() {
                     step="any"
                     name="quantity"
                     value={form.quantity}
+                    disabled={saving}
                     onChange={handleChange}
                     className={`${inputClass} pr-16`}
                   />
@@ -541,9 +534,7 @@ export default function EditRawMaterialPage() {
               </div>
 
               <div>
-                <FieldLabel required>
-                  Remaining Quantity
-                </FieldLabel>
+                <FieldLabel required>Remaining Quantity</FieldLabel>
 
                 <div className="relative">
                   <input
@@ -552,6 +543,7 @@ export default function EditRawMaterialPage() {
                     step="any"
                     name="remaining"
                     value={form.remaining}
+                    disabled={saving}
                     onChange={handleChange}
                     className={`${inputClass} pr-16`}
                   />
@@ -569,12 +561,14 @@ export default function EditRawMaterialPage() {
                   className="mb-2 block text-sm font-medium text-zinc-300"
                   htmlFor="adjustment-reason"
                 >
-                  Reason for stock change <span className="text-amber-400">*</span>
+                  Reason for stock change{" "}
+                  <span className="text-amber-400">*</span>
                 </label>
                 <textarea
                   id="adjustment-reason"
                   name="adjustmentReason"
                   value={form.adjustmentReason}
+                  disabled={saving}
                   onChange={handleChange}
                   maxLength={500}
                   required
@@ -591,9 +585,7 @@ export default function EditRawMaterialPage() {
             {quantityNumber > 0 && (
               <div className="border-t border-zinc-800 px-6 py-5">
                 <div className="mb-2 flex items-center justify-between text-xs">
-                  <span className="text-zinc-600">
-                    Remaining stock
-                  </span>
+                  <span className="text-zinc-600">Remaining stock</span>
 
                   <span className="text-zinc-400">
                     {remainingPercentage.toFixed(0)}%
@@ -620,69 +612,18 @@ export default function EditRawMaterialPage() {
               </h2>
 
               <p className="mt-1 text-sm text-zinc-600">
-                Update the current COA and laboratory analysis
-                status.
+                COA and laboratory analysis status are updated in their
+                dedicated quality workflows.
               </p>
             </div>
 
-            <div className="grid gap-6 p-6 md:grid-cols-2">
-              <div>
-                <FieldLabel>
-                  COA Status
-                </FieldLabel>
-
-                <select
-                  name="coaStatus"
-                  value={form.coaStatus}
-                  onChange={handleChange}
-                  className={selectClass}
-                >
-                  <option value="PENDING">
-                    Pending
-                  </option>
-
-                  <option value="APPROVED">
-                    Approved
-                  </option>
-
-                  <option value="REJECTED">
-                    Rejected
-                  </option>
-                </select>
-
-                <p className="mt-2 text-xs text-zinc-600">
-                  Certificate of Analysis status
-                </p>
-              </div>
-
-              <div>
-                <FieldLabel>
-                  Analysis Status
-                </FieldLabel>
-
-                <select
-                  name="analysisStatus"
-                  value={form.analysisStatus}
-                  onChange={handleChange}
-                  className={selectClass}
-                >
-                  <option value="WAITING">
-                    Waiting
-                  </option>
-
-                  <option value="IN_PROGRESS">
-                    In Progress
-                  </option>
-
-                  <option value="COMPLETED">
-                    Completed
-                  </option>
-                </select>
-
-                <p className="mt-2 text-xs text-zinc-600">
-                  Laboratory analysis status
-                </p>
-              </div>
+            <div className="p-6">
+              <Link
+                href={`/raw-materials/${id}`}
+                className="text-sm font-medium text-amber-400 transition hover:text-amber-300"
+              >
+                Open this lot’s COA and analysis records →
+              </Link>
             </div>
           </section>
 
@@ -700,9 +641,11 @@ export default function EditRawMaterialPage() {
               disabled={saving}
               className="rounded-xl bg-amber-500 px-6 py-3 text-sm font-semibold text-black transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {saving
-                ? "Saving Changes..."
-                : "Save Changes"}
+              {success
+                ? "Saved — returning..."
+                : saving
+                  ? "Saving Changes..."
+                  : "Save Changes"}
             </button>
           </div>
         </form>
@@ -710,8 +653,8 @@ export default function EditRawMaterialPage() {
         {/* Footer information */}
         <div className="mt-6 rounded-xl border border-zinc-800/70 bg-zinc-900/40 px-5 py-4">
           <p className="text-xs leading-5 text-zinc-600">
-            Changes made here are saved directly to the Atlas
-            inventory database through the raw material API.
+            Changes made here are saved directly to the Atlas inventory database
+            through the raw material API.
           </p>
         </div>
       </div>

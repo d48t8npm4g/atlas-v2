@@ -1,12 +1,12 @@
-import { Module } from "@nestjs/common";
-import { PrismaModule } from "../prisma/prisma.module.js";
-import { RawMaterialController } from "./raw-material.controller.js";
-import { RawMaterialService } from "./raw-material.service.js";
-import { RolesGuard } from "../auth/roles.guard.js";
+import { Module } from '@nestjs/common';
+import { AuthModule } from '../auth/auth.module.js';
+import { PrismaModule } from '../prisma/prisma.module.js';
+import { RawMaterialController } from './raw-material.controller.js';
+import { RawMaterialService } from './raw-material.service.js';
 
 @Module({
-  imports: [PrismaModule],
+  imports: [AuthModule, PrismaModule],
   controllers: [RawMaterialController],
-  providers: [RawMaterialService, RolesGuard],
+  providers: [RawMaterialService],
 })
 export class RawMaterialModule {}

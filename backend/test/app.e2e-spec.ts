@@ -1,12 +1,11 @@
-import { INestApplication } from "@nestjs/common";
-import { Test, TestingModule } from "@nestjs/testing";
-import request from "supertest";
-import { AppModule } from "./../src/app.module.js";
+import { INestApplication } from '@nestjs/common';
+import { Test, TestingModule } from '@nestjs/testing';
+import request from 'supertest';
+import { AppModule } from './../src/app.module.js';
 
 type App = Parameters<typeof request>[0];
 
-const TEST_JWT_SECRET =
-  "atlas-v2-e2e-jwt-secret-value-not-for-production-use";
+const TEST_JWT_SECRET = 'atlas-v2-e2e-jwt-secret-value-not-for-production-use';
 
 function ensureTestJwtSecret(): void {
   const current = process.env.JWT_SECRET?.trim();
@@ -15,7 +14,7 @@ function ensureTestJwtSecret(): void {
   }
 }
 
-describe("AppController (e2e)", () => {
+describe('AppController (e2e)', () => {
   let app: INestApplication<App> | undefined;
 
   beforeEach(async () => {
@@ -29,15 +28,12 @@ describe("AppController (e2e)", () => {
     await app.init();
   });
 
-  it("/ (GET)", () => {
-    return request(app!.getHttpServer())
-      .get("/")
-      .expect(200)
-      .expect({
-        application: "Atlas Factory OS",
-        version: "0.1",
-        status: "Running",
-      });
+  it('/ (GET)', () => {
+    return request(app!.getHttpServer()).get('/').expect(200).expect({
+      application: 'Atlas Factory OS',
+      version: '0.1',
+      status: 'Running',
+    });
   });
 
   afterEach(async () => {

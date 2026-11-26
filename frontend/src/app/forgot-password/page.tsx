@@ -1,13 +1,38 @@
 "use client";
 
 import Link from "next/link";
-import { type FormEvent, useState } from "react";
-import { API_BASE_URL, apiFetch } from "@/lib/api";
+import { type FormEvent, useRef, useState } from "react";
+import {
+  API_BASE_URL,
+  AUTH_REQUEST_TIMEOUT_MS,
+  apiFetch,
+  createApiRequestTimeout,
+  readApiResponse,
+} from "@/lib/api";
 
 const GENERIC_MESSAGE =
   "If an active account exists for that email, reset instructions will be sent.";
 const DELIVERY_UNAVAILABLE_MESSAGE =
   "Password reset email is not configured for this Atlas instance, so no email was sent. Ask your administrator to configure SMTP or reset the password from the backend terminal.";
+
+interface PasswordResetRequestResponse {
+  message: string;
+  emailDeliveryConfigured: boolean;
+}
+
+function isPasswordResetRequestResponse(
+  value: unknown,
+): value is PasswordResetRequestResponse {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    "message" in value &&
+    typeof value.message === "string" &&
+    "emailDeliveryConfigured" in value &&
+    typeof value.emailDeliveryConfigured === "boolean"
+  );
+}
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
@@ -15,40 +40,62 @@ export default function ForgotPasswordPage() {
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [deliveryUnavailable, setDeliveryUnavailable] = useState(false);
+  const submitInFlight = useRef(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitInFlight.current) return;
+    submitInFlight.current = true;
     setMessage("");
     setError("");
     setDeliveryUnavailable(false);
     setIsSubmitting(true);
+    const requestTimeout = createApiRequestTimeout(
+      AUTH_REQUEST_TIMEOUT_MS,
+    );
 
     try {
-      const response = await apiFetch(`${API_BASE_URL}/auth/password-reset/request`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim() }),
-      });
+      const response = await apiFetch(
+        `${API_BASE_URL}/auth/password-reset/request`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: requestTimeout.signal,
+          body: JSON.stringify({ email: email.trim() }),
+        },
+      );
 
       if (!response.ok) {
-        setError("The request could not be submitted. Check the email address and try again.");
+        setError(
+          "The request could not be submitted. Check the email address and try again.",
+        );
         return;
       }
 
-      const payload = (await response.json().catch(() => ({}))) as {
-        message?: string;
-        emailDeliveryConfigured?: boolean;
-      };
-      const isDeliveryUnavailable = payload.emailDeliveryConfigured === false;
+      const payload = await readApiResponse(
+        response,
+        "Request password reset",
+        isPasswordResetRequestResponse,
+      );
+      const isDeliveryUnavailable = !payload.emailDeliveryConfigured;
       setDeliveryUnavailable(isDeliveryUnavailable);
       setMessage(
         isDeliveryUnavailable
           ? DELIVERY_UNAVAILABLE_MESSAGE
-          : payload.message ?? GENERIC_MESSAGE,
+          : payload.message || GENERIC_MESSAGE,
       );
-    } catch {
-      setError("The server could not be reached. Please try again.");
+    } catch (requestError) {
+      setError(
+        requestTimeout.didTimeout()
+          ? "The password reset request timed out. Check the server connection and try again."
+          : requestError instanceof Error &&
+          requestError.message.startsWith("Request password reset returned")
+            ? "The password reset service returned an invalid response. Please try again."
+            : "The server could not be reached. Please try again.",
+      );
     } finally {
+      requestTimeout.clear();
+      submitInFlight.current = false;
       setIsSubmitting(false);
     }
   }
@@ -59,12 +106,16 @@ export default function ForgotPasswordPage() {
         <div className="mb-8 text-center">
           <h1 className="text-3xl font-bold">Reset your password</h1>
           <p className="mt-3 text-sm text-zinc-400">
-            Enter your account email. Reset instructions can be sent when email delivery is configured and the account is active.
+            Enter your account email. Reset instructions can be sent when email
+            delivery is configured and the account is active.
           </p>
         </div>
         <form className="space-y-5" onSubmit={handleSubmit}>
           <div>
-            <label className="mb-2 block text-sm font-medium text-zinc-300" htmlFor="email">
+            <label
+              className="mb-2 block text-sm font-medium text-zinc-300"
+              htmlFor="email"
+            >
               Email
             </label>
             <input
@@ -72,6 +123,7 @@ export default function ForgotPasswordPage() {
               className="w-full rounded-2xl border border-white/10 bg-black/30 px-5 py-4 text-white outline-none transition focus:border-blue-500"
               id="email"
               maxLength={254}
+              disabled={isSubmitting}
               onChange={(event) => setEmail(event.target.value)}
               required
               type="email"
@@ -90,13 +142,26 @@ export default function ForgotPasswordPage() {
               {message}
             </p>
           )}
-          {error && <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300" role="alert">{error}</p>}
-          <button className="w-full rounded-2xl bg-blue-600 py-4 font-semibold transition hover:bg-blue-500 disabled:opacity-60" disabled={isSubmitting} type="submit">
+          {error && (
+            <p
+              className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300"
+              role="alert"
+            >
+              {error}
+            </p>
+          )}
+          <button
+            className="w-full rounded-2xl bg-blue-600 py-4 font-semibold transition hover:bg-blue-500 disabled:opacity-60"
+            disabled={isSubmitting}
+            type="submit"
+          >
             {isSubmitting ? "Sending…" : "Send reset link"}
           </button>
         </form>
         <p className="mt-6 text-center text-sm text-zinc-400">
-          <Link className="text-blue-400 hover:text-blue-300" href="/">Back to sign in</Link>
+          <Link className="text-blue-400 hover:text-blue-300" href="/">
+            Back to sign in
+          </Link>
         </p>
       </section>
     </main>

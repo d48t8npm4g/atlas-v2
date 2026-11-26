@@ -1,3 +1,5 @@
+import { Transform } from 'class-transformer';
+import { trimText } from '../../shared/trim-text.js';
 import {
   IsNotEmpty,
   IsNumber,
@@ -5,30 +7,36 @@ import {
   MaxLength,
   Min,
   ValidateIf,
-} from "class-validator";
+} from 'class-validator';
 
-const isProvided = (_object: unknown, value: unknown) =>
-  value !== undefined;
-
+const isProvided = (_object: unknown, value: unknown) => value !== undefined;
 export class UpdateRawMaterialDto {
+  @Transform(trimText)
   @ValidateIf(isProvided)
   @IsString()
   @IsNotEmpty()
+  @MaxLength(100)
   lotNo?: string;
 
+  @Transform(trimText)
   @ValidateIf(isProvided)
   @IsString()
   @IsNotEmpty()
+  @MaxLength(200)
   name?: string;
 
+  @Transform(trimText)
   @ValidateIf(isProvided)
   @IsString()
   @IsNotEmpty()
+  @MaxLength(200)
   supplier?: string;
 
+  @Transform(trimText)
   @ValidateIf(isProvided)
   @IsString()
   @IsNotEmpty()
+  @MaxLength(100)
   warehouse?: string;
 
   @ValidateIf(isProvided)
@@ -41,11 +49,14 @@ export class UpdateRawMaterialDto {
   @Min(0)
   remaining?: number;
 
+  @Transform(trimText)
   @ValidateIf(isProvided)
   @IsString()
   @IsNotEmpty()
+  @MaxLength(24)
   unit?: string;
 
+  @Transform(trimText)
   @ValidateIf(isProvided)
   @IsString()
   @IsNotEmpty()

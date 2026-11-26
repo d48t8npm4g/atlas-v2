@@ -17,15 +17,19 @@ export class MailService {
     const pass = process.env.SMTP_PASS;
     const from = process.env.SMTP_FROM?.trim();
     const port = Number(process.env.SMTP_PORT || 587);
-    const secure = process.env.SMTP_SECURE
-      ? process.env.SMTP_SECURE.toLowerCase() === 'true'
-      : port === 465;
+    const secureText = process.env.SMTP_SECURE?.trim().toLowerCase();
     const configured = [host, user, pass, from].some(Boolean);
 
     if (!configured) {
       this.configuration = null;
       return;
     }
+
+    if (secureText && secureText !== 'true' && secureText !== 'false') {
+      throw new Error("SMTP_SECURE must be set to 'true' or 'false'.");
+    }
+
+    const secure = secureText ? secureText === 'true' : port === 465;
 
     if (
       !host ||
@@ -39,9 +43,32 @@ export class MailService {
       throw new Error('SMTP configuration is incomplete or invalid.');
     }
 
-    const frontendBaseUrl = new URL(
-      process.env.FRONTEND_BASE_URL?.trim() || 'http://localhost:3000',
-    );
+    const frontendBaseUrlValue =
+      process.env.FRONTEND_BASE_URL?.trim() || 'http://localhost:3000';
+    const frontendBaseUrl = new URL(frontendBaseUrlValue);
+    const schemeSeparator = frontendBaseUrlValue.indexOf('://');
+    const authority =
+      schemeSeparator < 0
+        ? ''
+        : frontendBaseUrlValue.slice(schemeSeparator + 3).split(/[/?#]/, 1)[0];
+
+    if (
+      schemeSeparator < 0 ||
+      authority.includes('@') ||
+      frontendBaseUrl.username ||
+      frontendBaseUrl.password
+    ) {
+      throw new Error('FRONTEND_BASE_URL must not contain credentials.');
+    }
+    if (
+      (frontendBaseUrl.pathname !== '' && frontendBaseUrl.pathname !== '/') ||
+      frontendBaseUrlValue.includes('?') ||
+      frontendBaseUrlValue.includes('#')
+    ) {
+      throw new Error(
+        'FRONTEND_BASE_URL must be an origin without a path, query, or fragment.',
+      );
+    }
     if (
       !['http:', 'https:'].includes(frontendBaseUrl.protocol) ||
       (process.env.NODE_ENV === 'production' &&
@@ -70,6 +97,14 @@ export class MailService {
     return this.configuration !== null;
   }
 
+  async verifyConnection(): Promise<void> {
+    if (!this.configuration) {
+      throw new Error('SMTP configuration is not available.');
+    }
+
+    await this.configuration.transporter.verify();
+  }
+
   async sendPasswordResetEmail(to: string, name: string | null, token: string) {
     if (!this.configuration) return;
 
@@ -77,7 +112,7 @@ export class MailService {
       '/reset-password',
       this.configuration.frontendBaseUrl,
     );
-    resetUrl.searchParams.set('token', token);
+    resetUrl.hash = new URLSearchParams({ token }).toString();
     const greeting = name?.trim() || 'there';
     const safeGreeting = greeting.replace(/[&<>"']/g, (character) => {
       const entities: Record<string, string> = {

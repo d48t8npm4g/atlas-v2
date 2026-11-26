@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import StatusBadge from "@/app/raw-materials/components/StatusBadge";
 import {
@@ -15,9 +16,30 @@ import {
   RawMaterial,
   ReleaseStatus,
 } from "@/app/raw-materials/types";
+import { collectAllPages } from "@/lib/pagination";
+import { csvCell, downloadCsvFile } from "@/lib/csv";
+import { getSingleQueryValue } from "@/lib/urlSearchParams";
 
 const MATERIAL_PAGE_LIMIT = 25;
 const EXPORT_PAGE_LIMIT = 100;
+const ANALYSIS_STATUSES: AnalysisStatus[] = [
+  "WAITING",
+  "IN_PROGRESS",
+  "COMPLETED",
+];
+const COA_STATUSES: CoaStatus[] = ["PENDING", "APPROVED", "REJECTED"];
+const RELEASE_STATUSES: ReleaseStatus[] = [
+  "QUARANTINE",
+  "AVAILABLE",
+  "REJECTED",
+];
+const COA_EXPIRY_FILTERS = [
+  "EXPIRED",
+  "EXPIRING_SOON",
+  "MISSING_EXPIRY",
+] as const;
+
+type CoaExpiryFilter = (typeof COA_EXPIRY_FILTERS)[number];
 
 const EMPTY_META: RawMaterialsMeta = {
   page: 1,
@@ -65,12 +87,6 @@ function releaseVariant(status?: ReleaseStatus) {
 
 function formatStatus(status: string) {
   return status.replace(/_/g, " ");
-}
-
-function csvCell(value: string | number | null | undefined) {
-  let text = value == null ? "" : String(value);
-  if (/^\s*[=+\-@]/.test(text)) text = `'${text}`;
-  return `"${text.replace(/"/g, '""')}"`;
 }
 
 function QualityMetric({
@@ -144,14 +160,26 @@ function coaExpiryLabel(material: RawMaterial) {
   return { text: `Valid through ${date}`, className: "text-emerald-400" };
 }
 
-export default function QualityPage() {
+function parseQualityPage(value: string | null): number {
+  if (!value || !/^\d+$/.test(value)) return 1;
+  const page = Number(value);
+  return Number.isSafeInteger(page) && page >= 1 && page <= 1_000_000
+    ? page
+    : 1;
+}
+
+function QualityContent() {
+  const pathname = usePathname();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const searchParamsKey = searchParams.toString();
   const [materials, setMaterials] = useState<RawMaterial[]>([]);
   const [meta, setMeta] = useState<RawMaterialsMeta>(EMPTY_META);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [analysisFilter, setAnalysisFilter] = useState<AnalysisStatus | "">("");
   const [coaFilter, setCoaFilter] = useState<CoaStatus | "">("");
-  const [coaExpiryFilter, setCoaExpiryFilter] = useState<"" | "EXPIRED" | "EXPIRING_SOON" | "MISSING_EXPIRY">("");
+  const [coaExpiryFilter, setCoaExpiryFilter] = useState<"" | CoaExpiryFilter>("");
   const [releaseFilter, setReleaseFilter] = useState<ReleaseStatus | "">("");
   const [page, setPage] = useState(1);
   const [totalMaterials, setTotalMaterials] = useState<number | null>(null);
@@ -163,33 +191,103 @@ export default function QualityPage() {
 
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState<{
+    completed: number;
+    total: number;
+  } | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const exportControllerRef = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const [filtersReady, setFiltersReady] = useState(false);
+  const [appliedSearchParamsKey, setAppliedSearchParamsKey] = useState<
+    string | null
+  >(null);
+  const skipSearchResetValueRef = useRef<string | null>(null);
+  const filtersReady = appliedSearchParamsKey === searchParamsKey;
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      const query = new URLSearchParams(window.location.search);
-      if (query.get("coaStatus") === "PENDING") {
-        setCoaFilter("PENDING");
-      }
-      const analysisStatus = query.get("analysisStatus");
-      if (analysisStatus === "WAITING" || analysisStatus === "IN_PROGRESS" || analysisStatus === "COMPLETED") {
-        setAnalysisFilter(analysisStatus);
-      }
-      const coaExpiry = query.get("coaExpiry");
-      if (coaExpiry === "EXPIRED" || coaExpiry === "EXPIRING_SOON" || coaExpiry === "MISSING_EXPIRY") {
-        setCoaExpiryFilter(coaExpiry);
-      }
-      setFiltersReady(true);
+      const query = new URLSearchParams(searchParamsKey);
+      const requestedSearch = getSingleQueryValue(query, "search") ?? "";
+      const requestedAnalysis = getSingleQueryValue(query, "analysisStatus");
+      const requestedCoa = getSingleQueryValue(query, "coaStatus");
+      const requestedExpiry = getSingleQueryValue(query, "coaExpiry");
+      const requestedRelease = getSingleQueryValue(query, "releaseStatus");
+      const restoredSearch =
+        requestedSearch.length <= 100 ? requestedSearch : "";
+
+      skipSearchResetValueRef.current = restoredSearch;
+      setSearch(restoredSearch);
+      setDebouncedSearch(restoredSearch.trim());
+      setAnalysisFilter(
+        requestedAnalysis &&
+        ANALYSIS_STATUSES.includes(requestedAnalysis as AnalysisStatus)
+          ? (requestedAnalysis as AnalysisStatus)
+          : "",
+      );
+      setCoaFilter(
+        requestedCoa && COA_STATUSES.includes(requestedCoa as CoaStatus)
+          ? (requestedCoa as CoaStatus)
+          : "",
+      );
+      setCoaExpiryFilter(
+        requestedExpiry &&
+        COA_EXPIRY_FILTERS.includes(requestedExpiry as CoaExpiryFilter)
+          ? (requestedExpiry as CoaExpiryFilter)
+          : "",
+      );
+      setReleaseFilter(
+        requestedRelease &&
+        RELEASE_STATUSES.includes(requestedRelease as ReleaseStatus)
+          ? (requestedRelease as ReleaseStatus)
+          : "",
+      );
+      setPage(parseQualityPage(getSingleQueryValue(query, "page")));
+      setAppliedSearchParamsKey(searchParamsKey);
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [searchParamsKey]);
 
   useEffect(() => {
     if (!filtersReady) return;
+    const query = new URLSearchParams(searchParamsKey);
+    const setOptionalParameter = (key: string, value: string) => {
+      if (value) query.set(key, value);
+      else query.delete(key);
+    };
+
+    setOptionalParameter("search", debouncedSearch);
+    setOptionalParameter("analysisStatus", analysisFilter);
+    setOptionalParameter("coaStatus", coaFilter);
+    setOptionalParameter("coaExpiry", coaExpiryFilter);
+    setOptionalParameter("releaseStatus", releaseFilter);
+    setOptionalParameter("page", page > 1 ? String(page) : "");
+
+    const nextSearchParamsKey = query.toString();
+    if (nextSearchParamsKey !== searchParamsKey) {
+      const nextUrl = `${pathname}${nextSearchParamsKey ? `?${nextSearchParamsKey}` : ""}${window.location.hash}`;
+      router.replace(nextUrl, { scroll: false });
+    }
+  }, [
+    analysisFilter,
+    coaExpiryFilter,
+    coaFilter,
+    debouncedSearch,
+    filtersReady,
+    page,
+    pathname,
+    releaseFilter,
+    router,
+    searchParamsKey,
+  ]);
+
+  useEffect(() => {
+    if (!filtersReady) return;
+    if (skipSearchResetValueRef.current === search) {
+      skipSearchResetValueRef.current = null;
+      return;
+    }
     const timer = window.setTimeout(() => {
       setDebouncedSearch(search.trim());
       setPage(1);
@@ -201,6 +299,7 @@ export default function QualityPage() {
   useEffect(() => {
     if (!filtersReady) return;
     let cancelled = false;
+    const controller = new AbortController();
 
     async function loadQuality() {
       try {
@@ -208,7 +307,7 @@ export default function QualityPage() {
         setError(null);
 
         const [stats, materialsResponse] = await Promise.all([
-          getRawMaterialDashboardStats(),
+          getRawMaterialDashboardStats(controller.signal),
           getRawMaterialsPaginated({
             search: debouncedSearch,
             analysisStatus: analysisFilter,
@@ -217,7 +316,7 @@ export default function QualityPage() {
             releaseStatus: releaseFilter,
             page,
             limit: MATERIAL_PAGE_LIMIT,
-          }),
+          }, { signal: controller.signal }),
         ]);
 
         if (cancelled) {
@@ -232,6 +331,9 @@ export default function QualityPage() {
         setMissingExpiryCoa(stats.missingExpiryCoa);
         setMaterials(materialsResponse.data);
         setMeta(materialsResponse.meta);
+        if (materialsResponse.meta.page !== page) {
+          setPage(materialsResponse.meta.page);
+        }
       } catch (err) {
         if (cancelled) {
           return;
@@ -261,10 +363,27 @@ export default function QualityPage() {
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [analysisFilter, coaExpiryFilter, coaFilter, debouncedSearch, filtersReady, page, releaseFilter, reloadKey]);
 
-  const hasFilters = Boolean(search.trim() || analysisFilter || coaFilter || coaExpiryFilter || releaseFilter);
+  useEffect(() => () => {
+    exportControllerRef.current?.abort();
+    exportControllerRef.current = null;
+  }, []);
+
+  useEffect(() => () => {
+    exportControllerRef.current?.abort();
+  }, [analysisFilter, coaExpiryFilter, coaFilter, debouncedSearch, releaseFilter, search]);
+
+  const hasFilterCriteria = Boolean(
+    search.trim() ||
+      analysisFilter ||
+      coaFilter ||
+      coaExpiryFilter ||
+      releaseFilter,
+  );
+  const hasFilters = hasFilterCriteria || page > 1;
 
   function clearFilters() {
     setSearch("");
@@ -303,25 +422,36 @@ export default function QualityPage() {
   }
 
   async function exportQualityCsv() {
+    const controller = new AbortController();
+    exportControllerRef.current?.abort();
+    exportControllerRef.current = controller;
     setExporting(true);
+    setExportProgress({ completed: 0, total: 0 });
     setExportError(null);
 
     try {
       const params = {
-        search: search.trim(),
+        search: debouncedSearch,
         analysisStatus: analysisFilter,
         coaStatus: coaFilter,
         coaExpiry: coaExpiryFilter || undefined,
         releaseStatus: releaseFilter,
         limit: EXPORT_PAGE_LIMIT,
       };
-      const firstPage = await getRawMaterialsPaginated({ ...params, page: 1 });
-      const rows = [...firstPage.data];
-
-      for (let nextPage = 2; nextPage <= firstPage.meta.totalPages; nextPage += 1) {
-        const result = await getRawMaterialsPaginated({ ...params, page: nextPage });
-        rows.push(...result.data);
-      }
+      const firstPage = await getRawMaterialsPaginated(
+        { ...params, page: 1 },
+        { signal: controller.signal },
+      );
+      const rows = await collectAllPages(
+        firstPage,
+        (requestedPage, signal) => getRawMaterialsPaginated(
+          { ...params, page: requestedPage },
+          { signal },
+        ),
+        (progress) => setExportProgress(progress),
+        controller.signal,
+      );
+      controller.signal.throwIfAborted();
 
       const headings = [
         "Lot number",
@@ -352,23 +482,21 @@ export default function QualityPage() {
           ].map(csvCell).join(","),
         ),
       ];
-      const blob = new Blob([`\uFEFF${lines.join("\r\n")}`], {
-        type: "text/csv;charset=utf-8",
-      });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `atlas-quality-${new Date().toISOString().slice(0, 10)}.csv`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadCsvFile(
+        `atlas-quality-${new Date().toISOString().slice(0, 10)}.csv`,
+        lines.join("\r\n"),
+      );
     } catch (err) {
+      if (controller.signal.aborted) return;
       setExportError(
         err instanceof Error ? err.message : "Quality data export failed.",
       );
     } finally {
-      setExporting(false);
+      if (exportControllerRef.current === controller) {
+        exportControllerRef.current = null;
+        setExporting(false);
+        setExportProgress(null);
+      }
     }
   }
 
@@ -412,7 +540,7 @@ export default function QualityPage() {
               value={totalMaterials}
               description="All active raw material lots"
               loading={loading}
-              selected={!hasFilters}
+              selected={!hasFilterCriteria}
               onClick={() => applyQualityShortcut("ALL")}
             />
             <QualityMetric
@@ -497,6 +625,7 @@ export default function QualityPage() {
                   id="quality-search"
                   type="search"
                   value={search}
+                  maxLength={100}
                   onChange={(event) => setSearch(event.target.value)}
                   placeholder="Lot number, material, or supplier"
                   className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white outline-none placeholder:text-zinc-500 focus:border-blue-500"
@@ -593,10 +722,15 @@ export default function QualityPage() {
               <button
                 type="button"
                 onClick={exportQualityCsv}
-                disabled={loading || exporting || meta.total === 0}
+                disabled={loading || exporting || meta.total === 0 || search.trim() !== debouncedSearch}
+                aria-live="polite"
                 className="rounded-lg border border-zinc-700 px-4 py-2 text-xs font-medium text-zinc-300 transition hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                {exporting ? "Preparing CSV…" : "Export all matching lots"}
+                {exporting
+                  ? exportProgress?.total
+                    ? `Exporting ${exportProgress.completed} of ${exportProgress.total} lots…`
+                    : "Preparing CSV…"
+                  : "Export all matching lots"}
               </button>
             </div>
           </div>
@@ -780,5 +914,23 @@ export default function QualityPage() {
         </>
       )}
     </section>
+  );
+}
+
+export default function QualityPage() {
+  return (
+    <Suspense
+      fallback={
+        <div
+          aria-busy="true"
+          className="flex min-h-[60vh] items-center justify-center text-sm text-zinc-500"
+          role="status"
+        >
+          Loading quality records…
+        </div>
+      }
+    >
+      <QualityContent />
+    </Suspense>
   );
 }

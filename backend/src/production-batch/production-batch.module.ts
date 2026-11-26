@@ -1,14 +1,26 @@
-import { Module } from "@nestjs/common";
+import { Module } from '@nestjs/common';
 
-import { PrismaModule } from "../prisma/prisma.module.js";
+import { AuthModule } from '../auth/auth.module.js';
+import { PrismaModule } from '../prisma/prisma.module.js';
 
-import { ProductionBatchController } from "./production-batch.controller.js";
-import { ProductionBatchService } from "./production-batch.service.js";
-import { RolesGuard } from "../auth/roles.guard.js";
+import { ProductionBatchController } from './production-batch.controller.js';
+import { ProductionBatchService } from './production-batch.service.js';
+import { ProductionBatchCostService } from './production-batch-cost.service.js';
+import { ProductionLineController } from './production-line.controller.js';
+import { ProductionLineService } from './production-line.service.js';
+import { ProductionSafetyController } from './production-safety.controller.js';
 
 @Module({
-  imports: [PrismaModule],
-  controllers: [ProductionBatchController],
-  providers: [ProductionBatchService, RolesGuard],
+  imports: [AuthModule, PrismaModule],
+  controllers: [
+    ProductionBatchController,
+    ProductionLineController,
+    ProductionSafetyController,
+  ],
+  providers: [
+    ProductionBatchService,
+    ProductionBatchCostService,
+    ProductionLineService,
+  ],
 })
 export class ProductionBatchModule {}

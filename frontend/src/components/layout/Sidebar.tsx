@@ -2,19 +2,17 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
-import { API_BASE_URL, apiFetch } from "@/lib/api";
-
-type UserRole = "ADMIN" | "OPERATOR" | "VIEWER";
+import { useAuthSession } from "@/lib/AuthSessionContext";
 
 const NAV_ITEMS = [
-  { href: "/dashboard", label: "📊 Dashboard" },
-  { href: "/raw-materials", label: "📦 Raw Materials" },
-  { href: "/production", label: "🏭 Production" },
-  { href: "/quality", label: "🧪 Quality" },
-  { href: "/warehouse", label: "📋 Warehouse" },
-  { href: "/ai", label: "🤖 AI Assistant" },
-  { href: "/settings/account", label: "👤 My Account" },
+  { href: "/dashboard", label: "Kontrol paneli" },
+  { href: "/raw-materials", label: "Hammaddeler" },
+  { href: "/production", label: "Üretim" },
+  { href: "/production/lines", label: "Üretim hatları" },
+  { href: "/quality", label: "Kalite" },
+  { href: "/warehouse", label: "Depo" },
+  { href: "/ai", label: "Yardımcı" },
+  { href: "/settings/account", label: "Hesabım" },
 ] as const;
 
 function isActivePath(pathname: string, href: string) {
@@ -23,41 +21,36 @@ function isActivePath(pathname: string, href: string) {
 
 export default function Sidebar() {
   const pathname = usePathname();
-  const [role, setRole] = useState<UserRole | null>(null);
+  const { user } = useAuthSession();
 
-  useEffect(() => {
-    let isCurrent = true;
-
-    apiFetch(`${API_BASE_URL}/auth/me`, { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) return null;
-        return (await response.json()) as { role: UserRole };
-      })
-      .then((user) => {
-        if (isCurrent && user) setRole(user.role);
-      })
-      .catch(() => undefined);
-
-    return () => {
-      isCurrent = false;
-    };
-  }, []);
-
-  const navItems =
-    role === "ADMIN"
+  const canManagePurchases =
+    user?.role === "ADMIN" ||
+    user?.role === "WAREHOUSE" ||
+    user?.role === "RESPONSIBLE_MANAGER";
+  const canViewSales =
+    user?.role === "ADMIN" ||
+    user?.role === "WAREHOUSE" ||
+    user?.role === "RESPONSIBLE_MANAGER";
+  const navItems = [
+    ...NAV_ITEMS.slice(0, 5),
+    ...(canManagePurchases
+      ? [{ href: "/purchases", label: "Satın alma faturaları" }]
+      : []),
+    ...(canViewSales ? [{ href: "/sales", label: "Satış ve faturalar" }] : []),
+    ...NAV_ITEMS.slice(5),
+    ...(user?.role === "ADMIN"
       ? [
-          ...NAV_ITEMS,
-          { href: "/settings/users", label: "👥 User Management" },
-          { href: "/settings/audit", label: "🧾 Audit Log" },
+          { href: "/settings/factories", label: "Fabrika yönetimi" },
+          { href: "/settings/users", label: "Kullanıcı yönetimi" },
+          { href: "/settings/audit", label: "Denetim kayıtları" },
         ]
-      : NAV_ITEMS;
+      : []),
+  ];
 
   return (
     <aside className="w-full shrink-0 border-b border-zinc-800 bg-zinc-950 md:h-screen md:w-64 md:border-b-0 md:border-r">
       <div className="px-4 pb-3 pt-4 md:p-6">
-        <h1 className="text-3xl font-black text-white">
-          ATLAS
-        </h1>
+        <h1 className="text-3xl font-black text-white">ATLAS</h1>
 
         <p className="mt-2 text-xs uppercase tracking-[0.3em] text-blue-400">
           Factory OS
