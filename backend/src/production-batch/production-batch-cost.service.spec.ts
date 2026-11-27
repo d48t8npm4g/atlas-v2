@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { describe, expect, it, jest } from '@jest/globals';
 import {
   Prisma,
@@ -8,6 +8,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { CreateProductionBatchExpenseDto } from './dto/create-production-batch-expense.dto.js';
 import { ReverseProductionBatchExpenseDto } from './dto/reverse-production-batch-expense.dto.js';
 import {
+  allocateCurrencyAmount,
   ProductionBatchCostService,
   snapshotRawMaterialCost,
 } from './production-batch-cost.service.js';
@@ -45,6 +46,63 @@ function transactionWith(lines: unknown[]) {
   } as unknown as Prisma.TransactionClient;
   return { tx, findMany };
 }
+
+describe('allocateCurrencyAmount', () => {
+  it('splits shared overhead by active production time', () => {
+    const allocations = allocateCurrencyAmount(new Prisma.Decimal('100.00'), [
+      { id: 'batch-long', durationMilliseconds: 60_000 },
+      { id: 'batch-short', durationMilliseconds: 40_000 },
+    ]);
+
+    expect(
+      allocations.map(({ id, amount }) => [id, amount.toFixed(2)]),
+    ).toEqual([
+      ['batch-long', '60.00'],
+      ['batch-short', '40.00'],
+    ]);
+  });
+
+  it('distributes rounding remainders deterministically and preserves total', () => {
+    const allocations = allocateCurrencyAmount(new Prisma.Decimal('1.00'), [
+      { id: 'batch-c', durationMilliseconds: 1 },
+      { id: 'batch-a', durationMilliseconds: 1 },
+      { id: 'batch-b', durationMilliseconds: 1 },
+    ]);
+
+    expect(
+      allocations
+        .map(({ id, amount }) => [id, amount.toFixed(2)])
+        .sort(([left], [right]) => String(left).localeCompare(String(right))),
+    ).toEqual([
+      ['batch-a', '0.34'],
+      ['batch-b', '0.33'],
+      ['batch-c', '0.33'],
+    ]);
+    expect(
+      allocations
+        .reduce(
+          (total, allocation) => total.plus(allocation.amount),
+          new Prisma.Decimal(0),
+        )
+        .toFixed(2),
+    ).toBe('1.00');
+  });
+
+  it('rejects allocations without enough time or currency units', () => {
+    expect(() =>
+      allocateCurrencyAmount(new Prisma.Decimal('1.00'), [
+        { id: 'batch-zero', durationMilliseconds: 0 },
+        { id: 'batch-live', durationMilliseconds: 10 },
+      ]),
+    ).toThrow(BadRequestException);
+    expect(() =>
+      allocateCurrencyAmount(new Prisma.Decimal('0.01'), [
+        { id: 'batch-a', durationMilliseconds: 1 },
+        { id: 'batch-b', durationMilliseconds: 1 },
+      ]),
+    ).toThrow(BadRequestException);
+  });
+});
 
 describe('snapshotRawMaterialCost', () => {
   it('freezes the weighted cost including allocated purchase charges', async () => {

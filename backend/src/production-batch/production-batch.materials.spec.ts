@@ -48,6 +48,9 @@ describe('ProductionBatchService production material stock transactions', () => 
     stockMovement: {
       create: jest.fn<(args: unknown) => Promise<unknown>>(),
     },
+    purchaseInvoiceLine: {
+      findMany: jest.fn<(args: unknown) => Promise<unknown[]>>(),
+    },
   };
   const prisma = {
     $transaction:
@@ -80,6 +83,7 @@ describe('ProductionBatchService production material stock transactions', () => 
       expiryDate: null,
     });
     transaction.stockMovement.create.mockResolvedValue({ id: 'movement-1' });
+    transaction.purchaseInvoiceLine.findMany.mockResolvedValue([]);
     prisma.$transaction.mockImplementation(
       (callback: (client: typeof transaction) => Promise<unknown>) =>
         callback(transaction),

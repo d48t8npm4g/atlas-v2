@@ -1,6 +1,13 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { FormEvent } from "react";
 import Link from "next/link";
 import {
@@ -22,10 +29,48 @@ import {
 } from "../../services/stockMovementService";
 import { RawMaterial } from "../../types";
 import { useCurrentUser } from "@/lib/useCurrentUser";
+import { getActiveFactoryId } from "@/lib/api";
 import { collectAllPages } from "@/lib/pagination";
 import { csvCell, downloadCsvFile } from "@/lib/csv";
 import { getSingleQueryValue } from "@/lib/urlSearchParams";
 import { calculateStockMovementPreview } from "@/lib/stock-movement-preview.mjs";
+import {
+  DEFAULT_OFFLINE_FACTORY_SCOPE,
+  enqueueOfflineStockOperation,
+  isOfflineNetworkFailure,
+  listOfflineStockOperations,
+  removeOfflineStockOperation,
+  syncOfflineStockOperations,
+  type OfflineStockQueueItem,
+} from "../../services/offlineStockQueue";
+
+const DEFAULT_FACTORY_ID = DEFAULT_OFFLINE_FACTORY_SCOPE;
+
+function subscribeToNetworkStatus(onChange: () => void) {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
+}
+
+function getNetworkStatus() {
+  return typeof navigator === "undefined" ? true : navigator.onLine;
+}
+
+function subscribeToFactorySelection(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  window.addEventListener("atlas:factory-change", onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener("atlas:factory-change", onChange);
+  };
+}
+
+function getFactorySelection() {
+  return getActiveFactoryId() ?? DEFAULT_FACTORY_ID;
+}
 
 const MOVEMENT_TYPE_LABELS: Record<StockMovementType, string> = {
   IN: "Stok Girişi",
@@ -116,7 +161,7 @@ function StockMovementsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const searchParamsKey = searchParams.toString();
-  const { canManageStock } = useCurrentUser();
+  const { user, canManageStock } = useCurrentUser();
 
   const rawMaterialId = params.id as string;
 
@@ -164,6 +209,19 @@ function StockMovementsContent() {
   const [reversalReason, setReversalReason] = useState("");
   const [reversalError, setReversalError] = useState("");
   const [reversalSubmitting, setReversalSubmitting] = useState(false);
+  const isOnline = useSyncExternalStore(
+    subscribeToNetworkStatus,
+    getNetworkStatus,
+    () => true,
+  );
+  const activeFactoryId = useSyncExternalStore(
+    subscribeToFactorySelection,
+    getFactorySelection,
+    () => DEFAULT_FACTORY_ID,
+  );
+  const [offlineQueue, setOfflineQueue] = useState<OfflineStockQueueItem[]>([]);
+  const [offlineQueueError, setOfflineQueueError] = useState("");
+  const [offlineSyncing, setOfflineSyncing] = useState(false);
   const reversalSubmitInFlight = useRef(false);
   const [movementForm, setMovementForm] = useState({
     type: "IN" as Exclude<StockMovementType, "REVERSAL">,
@@ -172,6 +230,65 @@ function StockMovementsContent() {
     reason: "",
     notes: "",
   });
+
+  const refreshOfflineQueue = useCallback(async () => {
+    if (!user?.id) {
+      setOfflineQueue([]);
+      return;
+    }
+    try {
+      const operations = await listOfflineStockOperations(
+        user.id,
+        activeFactoryId,
+      );
+      setOfflineQueue(operations);
+      setOfflineQueueError("");
+    } catch (cause) {
+      setOfflineQueueError(
+        cause instanceof Error
+          ? cause.message
+          : "Çevrimdışı işlemler okunamadı.",
+      );
+    }
+  }, [activeFactoryId, user]);
+
+  const syncOfflineQueue = useCallback(async () => {
+    if (!user?.id || !navigator.onLine || offlineSyncing) return;
+    setOfflineSyncing(true);
+    setOfflineQueueError("");
+    try {
+      const result = await syncOfflineStockOperations(user.id, activeFactoryId);
+      await refreshOfflineQueue();
+      if (result.synced > 0) {
+        setMovementNotice(
+          `${result.synced} çevrimdışı stok işlemi sunucuyla eşitlendi.`,
+        );
+        setPage(1);
+        setReloadKey((value) => value + 1);
+      }
+    } catch (cause) {
+      setOfflineQueueError(
+        cause instanceof Error
+          ? cause.message
+          : "Çevrimdışı işlemler eşitlenemedi.",
+      );
+      await refreshOfflineQueue();
+    } finally {
+      setOfflineSyncing(false);
+    }
+  }, [activeFactoryId, offlineSyncing, refreshOfflineQueue, user]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      void refreshOfflineQueue();
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [refreshOfflineQueue]);
+
+  useEffect(() => {
+    window.addEventListener("online", syncOfflineQueue);
+    return () => window.removeEventListener("online", syncOfflineQueue);
+  }, [syncOfflineQueue]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -514,7 +631,32 @@ function StockMovementsContent() {
         ...movementData,
         idempotencyKey: movementIdempotencyRef.current.key,
       };
-      await createStockMovement(rawMaterialId, payload);
+      let savedForSync = false;
+      if (!navigator.onLine) {
+        if (!user?.id) {
+          throw new Error(
+            "Çevrimdışı işlem kuyruğu için önce bu cihazda oturum açılmış olmalı.",
+          );
+        }
+        await enqueueOfflineStockOperation(user.id, activeFactoryId, {
+          kind: "CREATE_MOVEMENT",
+          rawMaterialId,
+          payload,
+        });
+        savedForSync = true;
+      } else {
+        try {
+          await createStockMovement(rawMaterialId, payload);
+        } catch (cause) {
+          if (!user?.id || !isOfflineNetworkFailure(cause)) throw cause;
+          await enqueueOfflineStockOperation(user.id, activeFactoryId, {
+            kind: "CREATE_MOVEMENT",
+            rawMaterialId,
+            payload,
+          });
+          savedForSync = true;
+        }
+      }
       movementIdempotencyRef.current = null;
       try {
         const saved = sessionStorage.getItem(storageKey);
@@ -540,7 +682,14 @@ function StockMovementsContent() {
       setPage(1);
       setReloadKey((value) => value + 1);
       setShowMovementForm(false);
-      setMovementNotice("Stock movement recorded successfully.");
+      if (savedForSync) {
+        await refreshOfflineQueue();
+        setMovementNotice(
+          "İşlem bu cihazda şifreli kuyruğa alındı. Sunucu eşitleyene kadar stok bakiyesine eklenmez.",
+        );
+      } else {
+        setMovementNotice("Stock movement recorded successfully.");
+      }
     } catch (err) {
       setMovementFormError(
         err instanceof Error
@@ -607,10 +756,38 @@ function StockMovementsContent() {
         // The active request still has a stable key for its immediate retry.
       }
 
-      await reverseStockMovement(rawMaterialId, selected.id, {
+      const payload = {
         idempotencyKey,
         reason,
-      });
+      };
+      let savedForSync = false;
+      if (!navigator.onLine) {
+        if (!user?.id) {
+          throw new Error(
+            "Çevrimdışı işlem kuyruğu için önce bu cihazda oturum açılmış olmalı.",
+          );
+        }
+        await enqueueOfflineStockOperation(user.id, activeFactoryId, {
+          kind: "REVERSE_MOVEMENT",
+          rawMaterialId,
+          movementId: selected.id,
+          payload,
+        });
+        savedForSync = true;
+      } else {
+        try {
+          await reverseStockMovement(rawMaterialId, selected.id, payload);
+        } catch (cause) {
+          if (!user?.id || !isOfflineNetworkFailure(cause)) throw cause;
+          await enqueueOfflineStockOperation(user.id, activeFactoryId, {
+            kind: "REVERSE_MOVEMENT",
+            rawMaterialId,
+            movementId: selected.id,
+            payload,
+          });
+          savedForSync = true;
+        }
+      }
       try {
         sessionStorage.removeItem(storageKey);
       } catch {
@@ -618,7 +795,14 @@ function StockMovementsContent() {
       }
       setReversingMovement(null);
       setReversalReason("");
-      setMovementNotice("Stok hareketi ters kayıtla geri alındı.");
+      if (savedForSync) {
+        await refreshOfflineQueue();
+        setMovementNotice(
+          "Ters kayıt şifreli kuyruğa alındı. Sunucu eşitleyene kadar stok değişmez.",
+        );
+      } else {
+        setMovementNotice("Stok hareketi ters kayıtla geri alındı.");
+      }
       setPage(1);
       setReloadKey((value) => value + 1);
     } catch (cause) {
@@ -1007,6 +1191,109 @@ function StockMovementsContent() {
             )}
           </section>
         )}
+
+        {canManageStock &&
+          (offlineQueue.length > 0 || offlineQueueError || !isOnline) && (
+            <section
+              aria-labelledby="offline-stock-queue-title"
+              className="mb-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-5"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <h2
+                    id="offline-stock-queue-title"
+                    className="text-lg font-semibold text-white"
+                  >
+                    Çevrimdışı stok işlemleri
+                  </h2>
+                  <p className="mt-1 max-w-3xl text-sm text-zinc-400">
+                    Kayıtlar bu cihazın tarayıcı profilinde şifreli saklanır ve
+                    aynı kullanıcı/fabrika oturumuyla gönderilir. Sunucu onayı
+                    gelene kadar stok bakiyesi değişmez.
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span
+                    className={`rounded-full border px-3 py-1.5 text-xs ${isOnline ? "border-emerald-800 text-emerald-300" : "border-amber-800 text-amber-300"}`}
+                    role="status"
+                  >
+                    {isOnline ? "Bağlantı var" : "Çevrimdışı"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void syncOfflineQueue()}
+                    disabled={
+                      !isOnline || offlineSyncing || offlineQueue.length === 0
+                    }
+                    className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-black disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {offlineSyncing ? "Eşitleniyor…" : "Şimdi eşitle"}
+                  </button>
+                </div>
+              </div>
+
+              {offlineQueueError && (
+                <p
+                  role="alert"
+                  className="mt-4 rounded-lg border border-red-800 bg-red-950/50 p-3 text-sm text-red-300"
+                >
+                  {offlineQueueError}
+                </p>
+              )}
+
+              {offlineQueue.length > 0 && (
+                <ul className="mt-4 divide-y divide-zinc-800 rounded-xl border border-zinc-800 bg-zinc-950/50">
+                  {offlineQueue.map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex flex-wrap items-start justify-between gap-3 p-4"
+                    >
+                      <div>
+                        <p className="text-sm font-medium text-zinc-100">
+                          {item.summary}
+                        </p>
+                        <p className="mt-1 text-xs text-zinc-500">
+                          {formatDateTime(item.createdAt)} ·{" "}
+                          {item.status === "CONFLICT"
+                            ? "Çözüm bekliyor"
+                            : "Senkronizasyon bekliyor"}
+                        </p>
+                        {item.errorMessage && (
+                          <p className="mt-2 max-w-3xl text-xs text-amber-300">
+                            {item.errorMessage}
+                          </p>
+                        )}
+                      </div>
+                      {item.status === "CONFLICT" && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const confirmed = window.confirm(
+                              "Bu işlem yalnızca cihazdaki kuyruktan silinir; sunucuya önceden ulaştıysa otomatik ters kayıt oluşturulmaz. Yalnızca senkronizasyon sonucunu kontrol ettikten sonra devam et.",
+                            );
+                            if (!confirmed) return;
+                            try {
+                              await removeOfflineStockOperation(item.id);
+                              await refreshOfflineQueue();
+                            } catch (cause) {
+                              setOfflineQueueError(
+                                cause instanceof Error
+                                  ? cause.message
+                                  : "Yerel işlem kaldırılamadı.",
+                              );
+                            }
+                          }}
+                          className="rounded-lg border border-zinc-700 px-3 py-2 text-xs text-zinc-300 hover:border-red-700 hover:text-red-300"
+                        >
+                          Yerel kaydı kaldır
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
 
         <section className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/60">
           <div className="border-b border-zinc-800 px-6 py-5">

@@ -14,6 +14,7 @@ import {
 import { collectAllPages } from "@/lib/pagination";
 import { csvCell, downloadCsvFile } from "@/lib/csv";
 import { getSingleQueryValue } from "@/lib/urlSearchParams";
+import { SharedOverheadAllocationPanel } from "./components/SharedOverheadAllocationPanel";
 
 interface ProductionBatch extends ProductionBatchSummary {
   updatedAt: string;
@@ -199,7 +200,7 @@ function ProductionContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const searchParamsKey = searchParams.toString();
-  const { canManageProduction } = useCurrentUser();
+  const { canManageProduction, canManageCosts } = useCurrentUser();
 
   const [batches, setBatches] = useState<ProductionBatch[]>([]);
   const [summary, setSummary] = useState<
@@ -736,6 +737,16 @@ function ProductionContent() {
             </button>
           </div>
         </div>
+
+        {canManageCosts && !loading && !error && batches.length > 0 && (
+          <SharedOverheadAllocationPanel
+            batches={batches.map(({ id, batchNo, status }) => ({
+              id,
+              batchNo,
+              status,
+            }))}
+          />
+        )}
 
         <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/60">
           <div className="border-b border-zinc-800 px-6 py-5">

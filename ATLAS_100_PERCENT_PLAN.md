@@ -1,6 +1,6 @@
 # Atlas %100 Tamamlanma Planı
 
-**Rapor tarihi:** 26 Kasım 2026  
+**Rapor tarihi:** 27 Kasım 2026
 **Kapsam:** Kullanıcının 16 maddelik Atlas kabul listesi  
 **Kaynak:** `ATLAS_PROGRESS.md`, mevcut yerel kod incelemesi ve 26 Kasım'da çalıştırılan kontroller
 
@@ -8,18 +8,19 @@
 
 Atlas için %100, yalnızca ekranların açılması veya kodun derlenmesi anlamına gelmiyor. Her iş alanında veri modeli, API davranışı, rol/fabrika güvenliği, işlem kayıtları ve ilgili kabul akışı birlikte tamamlanıp doğrulanmalı.
 
-26 Kasım güncel kayıtlı tablo: **14 alan kısmi**, **2 alan eksik**, **0 alan tamamlanmış kabul**. Alanları eşit ağırlıklandırıp kısmiye 50, eksik/doğrulanmamışa 0 ve kabulü tamamlanana 100 verirsek geçici puan **14 × 50 ÷ 16 = %43,75** olur. Bu kaba takip puanıdır; ürünün bağımsız kabulden geçtiğini göstermez. Önceki konuşmalardaki %70 tahmininin hesabı kayıtlı olmadığı için başlangıç noktası sayılmamıştır.
+27 Kasım güncel kayıtlı tablo: **16 alan kısmi**, **0 alan eksik**, **0 alan tamamlanmış kabul**. Kaba, eşit ağırlıklı izleme puanı `(16 × 50 + 0 × 0) ÷ 16 = %50` olur. Bu ürünün hazır/bağımsız kabul yüzdesi değildir; hiçbir madde tüm kabul kapılarıyla kapanmış değildir. Önceki konuşmalardaki %70 tahmininin hesabı kayıtlı olmadığı için başlangıç noktası sayılmamıştır.
 
-Mevcut kodda cookie/JWT oturumu, roller, audit, fabrika kapsamı, alış/satış faturası, üretimden bitmiş ürün lotu, kalite onayı, satış/iade stok hareketi ve parti maliyet tahmini için uygulama temelleri var. Hat KPI ekranı/API'si ve eklemeli güvenlik olay defteri kodlandı. Offline eşitleme geliştirilmedi. Bu oturumda iki şifreli yedek sonrası 2 hat migration'ı uygulandı; canlı veritabanı 39 migration'da, API `ok`, PostgreSQL `connected`, frontend `/` ve `/production/lines` HTTP 200. Çapraz fabrika hat ataması, hedef snapshot, append-only olay trigger'ları transaction rollback testinde reddedildi. 20:07 yedeği 39 migration ile izole PostgreSQL'e gerçekten geri yüklendi; tablolar, migration durumu ve yükleme dosyası checksum'ları eşleşti. Offsite kopya, taşınabilir kurtarma, hata alarmı ve restore edilmiş DB'ye bağlı uygulama kabulü hâlâ açık. Parti maliyetinin gider kapsamı/kur politikası ve finans kabulü de açık. Bu, kullanıcı/rol kabulü veya uçtan uca işlem kanıtı değildir.
+Mevcut kodda cookie/JWT oturumu, roller, audit, fabrika kapsamı, alış/satış faturası, üretimden bitmiş ürün lotu, kalite onayı, satış/iade stok hareketi ve parti maliyet tahmini için uygulama temelleri var. Hat KPI ekranı/API'si ve eklemeli güvenlik olay defteri kodlandı. 27 Kasım'da yeni satış iade trigger migration'ı ve tam ticari zinciri kapsayan E2E senaryosu eklendi; temiz disposable PostgreSQL'de **40 migration, 4 suite / 31 test** geçti. Ortak gider aktif üretim süresine göre tek para biriminde paylaştırılıyor. Bu yeni migration canlı `atlas` DB'ye uygulanmadı. Offline ilk kapsam olarak şifreli IndexedDB kuyruğunda yalnız stok hareketi/ters kayıt ve idempotent eşitleme eklendi; tüm modülleri offline açma, cold-start cache, çoklu cihaz çakışması ve saha kabulü açık. Kullanıcı resmi e-Fatura/e-Arşiv istedi; sağlayıcı/sandbox hesabı ve credential'ı yok. 26 Kasım'daki şifreli 39 migration yedeği ve izole restore kanıtı duruyor; offsite kopya, taşınabilir kurtarma, hata alarmı ve restore edilmiş DB'ye bağlı uygulama kabulü hâlâ açık. Bu sonuçlar gerçek kullanıcı/rol kabulinin yerine geçmez.
 
 ## Bugünkü çalışma ve repo durumu
 
-- Kod kontrolleri (26 Kasım): backend build/lint, frontend lint/TypeScript, 20 rotalı production build başarılı; lot/kalite/satış hedefli backend testleri **41/41** geçti.
+- Kod kontrolleri (27 Kasım): backend build, 21 suite / 216 unit test, 4 suite / 31 disposable E2E; frontend TypeScript/lint, 16 unit test ve 24 rotalı production build başarılı.
+- Çevrimdışı stok kuyruğu sonrası frontend TypeScript, değişen dosyalarda ESLint ve 16 birim testi tekrar geçti; ayrı `atlas-build-check-offline-elevated` çıktısında 24 rotalı production build başarılı. Geçici build klasörleri ve Next.js'in `tsconfig.json`'a otomatik eklediği iki geçici build-type yolu temizlendi.
 - Runtime (26 Kasım son durum): Compose migrator exit `0`; 37→39 migration uygulandı. PostgreSQL yeni hat/olay tablolarını ve iki trigger'ı gösteriyor. API `ok`, DB `connected`, frontend `/` ve `/production/lines` HTTP 200, hat performans endpoint'i oturumsuz istekte `401`. Gerçek DB negatif trigger testleri geri alındı ve test satırı bırakmadı.
-- Kabul sınırı: yeni hat/olay UI'sı gerçek Admin/mesul müdür/operatör hesabıyla kullanılmadı; satış/alış dosya akışı, tam E2E üretim-satış-iade, rol matrisi ve çapraz-fabrika genel izolasyonu tarayıcı/API kabulinde tamamlanmadı. Yeni 29.074 bayt şifreli 39 migration yedeği izole PostgreSQL'e gerçekten geri yüklendi ve uploads checksum'ları eşleşti; restore sonrası uygulama sorgusu ayrı doğrulanmadı.
+- Kabul sınırı: tam alış/kalite/üretim/satış/iade zinciri şimdi yalnızca disposable E2E ortamında kanıtlandı; Admin/mesul müdür/operatör tarayıcı kabulü, rol matrisi, eşzamanlı stok işlemleri ve çapraz-fabrika genel izolasyonu saha/API kabulinde tamamlanmadı. Yeni 40. migration canlı DB'ye uygulanmadı. Yeni 29.074 bayt şifreli 39 migration yedeği izole PostgreSQL'e gerçekten geri yüklendi ve uploads checksum'ları eşleşti; restore sonrası uygulama sorgusu ayrı doğrulanmadı.
 - Fabrika: varsayılan fabrika ve mevcut kayıtlar taşındı; fabrika seçici, erişilebilir fabrika listesi, oluşturma, üyelik/rol yönetimi, ad düzenleme ve aktif/pasif API/UI mevcut. Bu turda API/build health doğrulandı; iki fabrika arasında negatif izolasyon kabulü yapılmadı. Bunlar kanıtlanana kadar ikinci fabrika açılmamalı.
 - Git: `origin` ve yerel `master` farklı commitlerdeydi; çalışma kopyasında 107 değiştirilmiş izlenen yol ve 60 izlenmeyen yol vardı. Bu rapor ve mevcut çalışma remote'a push edilmedi. Commit ilişkisi fetch olmadan karşılaştırılmadı; bu değişiklikleri sıfırlama veya üzerine yazma.
-- İzole E2E koşucusu `backend/scripts/test-e2e-isolated.ps1` eklendi; geçici PostgreSQL'e tüm migration'ları uygular ve sonunda konteyneri kaldırır. İlk koşunun bulduğu kesirli stok hareketi BigInt JSON hatası ve append-only fixture cleanup çakışması düzeltildi. Nest build, hedefli ESLint/Prettier ve PowerShell parser kontrolleri geçti; tekrar koşuda 39 migration, 3 suite ve 30 test başarılı. Mevcut E2E paketi tam alış→kalite→üretim→bitmiş lot→satış→iade mutabakat senaryosunu kapsamadığından #16 geçiş kanıtı değildir.
+- İzole E2E koşucusu `backend/scripts/test-e2e-isolated.ps1` geçici PostgreSQL'e tüm migration'ları uygular ve sonunda konteyneri kaldırır. 27 Kasım tam alış→kalite→üretim→bitmiş lot→satış→iade senaryosu 40 migration, 4 suite ve 31 testte geçti. Test sırasında bulunan iade trigger hatası yeni migration'da düzeltildi. #16'da restore edilmiş uygulama, saha/rol, çapraz-fabrika ve gerçek kullanıcı kabul kapıları hâlâ açık.
 
 ## Alan bazında tamamlanma planı
 
@@ -149,17 +150,17 @@ Mevcut kodda cookie/JWT oturumu, roller, audit, fabrika kapsamı, alış/satış
 
 ### 9. Parti maliyeti — Kısmi — 5–8 iş günü
 
-**Mevcut (2026-11-26):** Yeni hammadde tüketiminde kullanım anından önce kesinleşmiş, aynı fabrika/lot alış faturalarının net bedeli + faturaya dağıtılmış ek maliyetleri ağırlıklı ortalama ile snapshot'lanır. Kaynak fatura ve satır numarası, miktar, birim, para birimi ve kaynak fiyatı saklanır; sonradan gelen alış kaydı geçmiş batch maliyetini değiştirmez. Vergi maliyete dahil değildir. Kaynağı olmayan veya karışık para birimli lot bilinmiyor/eksik olarak işaretlenir. Tamamlanmış partiye işçilik, enerji, makine, kalite, genel gider ve diğer ek kayıtlar kaynak numarası + idempotency ile eklenebilir; mükerrer kaynak engellenir ve silme yerine aynı tutarda tek ters kayıt kullanılır. ADMIN/RESPONSIBLE_MANAGER maliyet API'si ve batch detay paneli eklendi. Önceki hedefli hesap testleri geçti; ilgili migration'lar canlı DB'de, toplam 39 migration uygulanmış durumda.
+**Mevcut (2026-11-27):** Yeni hammadde tüketiminde kullanım anından önce kesinleşmiş, aynı fabrika/lot alış faturalarının net bedeli + faturaya dağıtılmış ek maliyetleri ağırlıklı ortalama ile snapshot'lanır. Kaynak fatura ve satır numarası, miktar, birim, para birimi ve kaynak fiyatı saklanır; sonradan gelen alış kaydı geçmiş batch maliyetini değiştirmez. Vergi maliyete dahil değildir. Kaynağı olmayan veya karışık para birimli lot bilinmiyor/eksik olarak işaretlenir. Tamamlanmış partiye işçilik, enerji, makine, kalite, genel gider ve diğer ek kayıtlar kaynak numarası + idempotency ile eklenebilir; mükerrer kaynak engellenir ve silme yerine aynı tutarda tek ters kayıt kullanılır. Kullanıcının seçimiyle, birden çok tamamlanmış partinin ortak gideri aktif üretim aşaması süresine (duruş hariç) göre kuruş hassasiyetinde paylaştırılır. Aynı paylaştırma grubu içindeki mevcut maliyetler ve gider aynı para biriminde olmalı; karışık para birimi reddedilir. ADMIN/RESPONSIBLE_MANAGER API'si ve üretim listesindeki form eklendi. Yardımcı testler 9/9 ve E2E dağıtım/tekrar/para çatışması kontrolleri geçti. `20261127100000_fix_sales_return_stock_movement_guard` dahil yeni migration yalnız disposable DB'ye uygulandı; canlı DB'de doğrulanmış migration sayısı hâlâ 39.
 
 **Kalan işler:**
 
-- Ortak giderleri dağıtma anahtarı seç: gerçek süre, üretilen miktar, ağırlık veya kullanıcı tanımlı oran. Her kaynak/dağıtım için dayanak kaydet.
-- Farklı para birimleri için dönüşüm, kur sağlayıcısı/tarihi ve yuvarlama politikasını tanımla; bugünkü rapor kurları otomatik toplamaz.
+- Seçilen süre/tek para birimi politikası kodlandı; finansın üretim süresi tanımını ve duruş hariç hesabı saha örnekleriyle onayla.
+- Tek para birimi dışındaki mevcut satın alma kaydı kaynaklarını hangi sabit para birimine dönüştüreceğine karar ver; kur sağlayıcısı/tarihi ve yuvarlama politikasını, gerekirse fatura kur snapshot'ını ekle. Bugünkü rapor kurları otomatik toplamaz ve aynı dağıtımda farklı para birimlerini toplamaz.
 - Kaynakların tamamlandığını finans/yetkili kullanıcıya onaylatan kapanış akışı ekle; maliyeti bitmiş ürün lotu ve satış marjıyla ilişkilendir.
 
 **%100 kanıtı:** Örnek bir partide fatura lot maliyetleri ve giderler toplamı açıklanabilir; parti toplam maliyeti ve birim maliyeti tekrar hesaplanabilir; çift yazım yok ve kaynak satırlarına geri gidilebilir.
 
-**Bağımlılık/karar:** Genel gider dağıtım yöntemi ve çoklu para birimi politikası kullanıcı/finans ekibiyle belirlenmeli.
+**Bağımlılık/karar:** Kullanıcı politikayı seçti: ortak gider gerçek aktif üretim süresine göre bölünecek ve her dağıtım tek para birimi kullanacak. Finans ekibiyle maliyet kaynağı/tahakkuk ve eski dövizli alışların muhasebe para birimine çevrim kuralı hâlâ onaylanmalı.
 
 ### 10. Üretim süreleri — Kısmi — 3–5 iş günü
 
@@ -206,21 +207,21 @@ Mevcut kodda cookie/JWT oturumu, roller, audit, fabrika kapsamı, alış/satış
 
 **Bağımlılık/karar:** Dağıtım Docker Desktop'a mı dayanacak, yoksa kullanıcıya Docker göstermeyen farklı bir paket mi isteniyor?
 
-### 13. Offline çalışma — Eksik — 8–15 iş günü
+### 13. Offline çalışma — Kısmi — 8–15 iş günü
 
-**Mevcut:** Çevrimdışı yazma kuyruğu, senkronizasyon ve çakışma çözümü yok.
+**Mevcut:** Hammadde stok hareketi/ters kayıt için IndexedDB'de kullanıcı ve fabrika kapsamlı AES-GCM şifreli kuyruk var. Bağlantı gelince mevcut UUID idempotency anahtarıyla sırayla gönderiyor; her hareket öncesi kullanıcı oturumunu doğruluyor ve fabrikanın kimliğini isteğe sabitliyor. Aynı lotta hata sonraki kaydı bekletiyor ve kullanıcıya conflict durumu veriyor. Sunucu kabul edene kadar bakiye değişmiyor.
 
 **Kalan işler:**
 
-- İnternet yokken hangi işlemlerin destekleneceğini açıkça sınırla. İlk seçenek güvenli salt-okunur önbellek olabilir; stok/kalite/üretim yazımı offline için özel tasarım ister.
-- Desteklenecekse yerel şifreli depolama, kuyruk ID'si, idempotency anahtarı, sıra ve audit metadata'sı tasarla.
-- Ağ geri geldiğinde retry, sıra koruma, yetki/oturum doğrulama ve başarısız/kararsız işlemin çözüm ekranını oluştur.
+- Uygulama kabuğu ve gerekli hammadde/lot/stok referanslarını şifreli, güncellik bilgili offline önbelleğe al; internet yokken soğuk açılış ve doğrudan rota kullanımını destekle.
+- Offline desteklenecek alış, kalite, üretim, satış ve diğer işlemleri ayrı ayrı sınırla; stok kuyruğu dışında kalan modüller henüz offline değildir.
+- Eşitlemede sıra, yeniden giriş/üyelik iptali, yetki ve sunucu yanıtı kaybı için audit edilebilir çözüm ekranı ekle; error/conflict kaydını güvenli şekilde sakla.
 - İki terminalin aynı lot/partiyi değiştirmesi, stok yetersizliği ve üyelik iptali senaryolarına çakışma politikası tanımla.
 - Offline veride sır/kişisel veri saklama süresini ve cihaz kaybı politikasını belirle.
 
 **%100 kanıtı:** İnternet kesilmesi/yeniden bağlanma, mükerrer gönderim, iki cihaz çakışması, hatalı oturum ve başarısız senkronizasyon senaryoları veriyi kaybetmeden ve çift stok etkisi yaratmadan tamamlanır.
 
-**Bağımlılık/karar:** Hangi saha/iş istasyonlarında internet kesiliyor ve çevrimdışı hangi yazma işlemleri gerçekten gerekli?
+**Bağımlılık/karar:** Kullanıcı offline işlem ve senkronizasyonu seçti. Güvenli ilk stok hareketi kapsamı kodlandı; saha keşfi, kapsam genişletme ve offline kabul testi açık.
 
 ### 14. Yedekleme ve kurtarma — Kısmi — 2–4 iş günü
 
@@ -254,9 +255,9 @@ Mevcut kodda cookie/JWT oturumu, roller, audit, fabrika kapsamı, alış/satış
 
 **Bağımlılık:** Gerçek ürün fotoğrafları veya kullanım hakkı olan görseller kullanıcı tarafından sağlanmalı/seçilmeli.
 
-### 16. Son sistem doğrulaması — Eksik — 3–5 iş günü
+### 16. Son sistem doğrulaması — Kısmi — kalan yaklaşık 3–5 iş günü
 
-**Mevcut:** Tekrarlanabilir izole E2E koşucusu ve `atlas_e2e` DB koruması eklendi. İlk koşuda ortaya çıkan BigInt JSON hatası ve append-only cleanup çakışması düzeltildi. Koşucu 39 migration'lı temiz PostgreSQL'de 3 suite / 30 testin tamamını geçirdi ve kendi konteynerini kaldırdı. Tam alış faturası → kalite → üretim → bitmiş lot → satış → iade akışı ve miktar/maliyet/audit mutabakatı mevcut suite'te yok, henüz kanıtlanmadı.
+**Mevcut (2026-11-27):** Tekrarlanabilir izole E2E koşucusu ve `atlas_e2e` DB koruması var. Alış PDF'si/fatura→lot stoku→COA/analiz→üretim tüketimi/aşaması→bitmiş lot kalite serbest bırakma→satış→stok düşümü→kısmi iade akışı 40 migration'lı temiz PostgreSQL'de geçti. Mükerrer satış/iade, yetersiz stok ve fazla iade negatif/tekrar kontrolleri, maliyet snapshot'ı, ortak süre bazlı gider, traceability ve audit de senaryoda. Toplam **4 suite / 31 E2E testi** geçti; tüm migration'lar disposable DB'ye uygulandı, konteyner sonrasında kaldırıldı. E2E sırasında bulunan iade trigger `RECORD` hatası yeni migration'da giderildi. Bu, temiz izole otomasyon kanıtıdır; canlı DB'ye yeni migration uygulandığı veya kullanıcıların tarayıcıda kabul ettiği anlamına gelmez.
 
 **Kalan işler:**
 
@@ -264,8 +265,10 @@ Mevcut kodda cookie/JWT oturumu, roller, audit, fabrika kapsamı, alış/satış
 - Her aşamada bakiye, miktar, fiyat/vergi, maliyet, fabrika, aktör ve audit kaydını karşılaştır.
 - Mükerrer API isteği, yarışan stok işlemi, yetkisiz rol, yanlış fabrika ve dosya hatası negatif senaryolarını ekle.
 - Temiz Windows kurulumu ve backup restore sonrası aynı zincirin en az bir smoke kabulini yap.
+- Disposable senaryoyu gerçek Admin/mesul müdür/depo/kalite/üretim tarayıcı akışıyla tekrar doğrula; çoklu fabrika izolasyonu ve yarışan stok yazımı ek kabul kapsamıdır.
+- Yeni 40. migration'ı canlıya ancak güncel şifreli yedek/geri yükleme yolu ve migrate status doğrulamasından sonra uygula.
 
-**%100 kanıtı:** İzole test raporu; tüm ana ve negatif akışlar geçer; baş-son stok/maliyet/invoice/audit mutabakatı; rollback/restore adımları ve kullanılan sürüm kaydı.
+**%100 kanıtı:** İzole test raporu; tüm ana ve negatif akışlar geçer; baş-son stok/maliyet/invoice/audit mutabakatı; gerçek fabrika/rol kabul sonucu; rollback/restore adımları, kullanılan migration/sürüm ve geri yüklenmiş çalışan uygulama kanıtı.
 
 **Bağımlılık:** Satın alma, satış, bitmiş ürün lotu, stok ters hareketi ve maliyet modülleri önce tamamlanmalı.
 
@@ -343,9 +346,9 @@ Bu kaba tahmin, tek geliştiricinin tam zamanlı çalıştığını ve ürün ka
 
 ## Karar ve kullanıcı girdisi gereken konular
 
-1. **Fatura:** İç takip belgesi mi, Türkiye e-Fatura/e-Arşiv entegrasyonu mu? Entegrasyon ise sağlayıcı/hesap bilgisi ve iş gereksinimi.
-2. **Maliyet:** Nakliye/vergi/genel gider hangi anahtarla lot veya üretim partisine dağıtılacak?
-3. **Offline:** Hangi iş istasyonlarında bağlantı kesiliyor; hangi yazmalar çevrimdışı yapılabilmeli?
+1. **Fatura:** Kullanıcı resmi Türkiye e-Fatura/e-Arşiv entegrasyonunu seçti. Resmi sağlayıcı/integratör (ör. mevcut mali müşavir/ERP sözleşmesi), sandbox tenant/credential ve kesilecek belge türü henüz verilmedi; bu nedenle canlı fatura entegrasyonu tamamlanmış sayılamaz.
+2. **Maliyet:** Kullanıcı ortak gideri aktif üretim süresine göre bölmeyi ve tek para birimini seçti; uygulama hazır. Finans ekibiyle kabul/kur dönüşüm kaynağı ve muhasebe kapanış akışı doğrulanmalı.
+3. **Offline:** Kullanıcı offline işlem ve senkronizasyonu seçti. Hangi iş istasyonlarında bağlantı kesildiği ve hangi offline yazma işlemlerinin öncelikli olduğu saha keşfinde belirlenecek.
 4. **Masaüstü:** Docker Desktop kullanıcı için kabul edilebilir bağımlılık mı, tek kurulumlu paket mi isteniyor?
 5. **KPI:** Hedef çevrim hızı, kalite hata sınıfları, zamanında tamamlama ve iş güvenliği ölçüleri.
 6. **Görseller:** Gerçek ürün fotoğrafları/kullanım hakları ve ürün başına hangi görselin kullanılacağı.

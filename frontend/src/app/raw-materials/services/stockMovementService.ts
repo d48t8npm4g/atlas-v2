@@ -165,12 +165,17 @@ function isStockMovementsResponse(
 export async function createStockMovement(
   rawMaterialId: string,
   data: CreateStockMovementData,
+  factoryId?: string,
 ): Promise<StockMovement> {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (factoryId !== undefined) {
+    headers.set("X-Atlas-Factory-Id", factoryId);
+  }
   const response = await apiFetch(
     `${API_BASE_URL}/raw-materials/${encodeURIComponent(rawMaterialId)}/stock-movements`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(data),
     },
   );
@@ -181,12 +186,17 @@ export async function reverseStockMovement(
   rawMaterialId: string,
   movementId: string,
   data: ReverseStockMovementData,
+  factoryId?: string,
 ): Promise<StockMovement> {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (factoryId !== undefined) {
+    headers.set("X-Atlas-Factory-Id", factoryId);
+  }
   const response = await apiFetch(
     `${API_BASE_URL}/raw-materials/${encodeURIComponent(rawMaterialId)}/stock-movements/${encodeURIComponent(movementId)}/reverse`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(data),
     },
   );

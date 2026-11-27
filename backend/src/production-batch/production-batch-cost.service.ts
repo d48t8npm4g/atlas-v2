@@ -7,6 +7,7 @@ import {
 import { createHash } from 'node:crypto';
 import {
   Prisma,
+  ProductionCostCategory,
   ProductionBatchStatus,
   ProductionMaterialCostStatus,
   PurchaseInvoiceStatus,
@@ -14,6 +15,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DEFAULT_FACTORY_ID } from '../factory/factory.constants.js';
 import { CreateProductionBatchExpenseDto } from './dto/create-production-batch-expense.dto.js';
+import { AllocateSharedOverheadDto } from './dto/allocate-shared-overhead.dto.js';
 import { ReverseProductionBatchExpenseDto } from './dto/reverse-production-batch-expense.dto.js';
 
 const MAX_COST_SOURCES = 1000;
@@ -34,6 +36,110 @@ function normalizeSourceReference(value: string) {
 
 function requestHash(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+function deterministicUuid(seed: string) {
+  const bytes = createHash('sha256').update(seed).digest().subarray(0, 16);
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x50;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function activeDurationMilliseconds(
+  events: { eventType: string; occurredAt: Date }[],
+) {
+  let activeSince: Date | null = null;
+  let duration = 0;
+  for (const event of events) {
+    if (event.eventType === 'START' || event.eventType === 'RESUME') {
+      activeSince = event.occurredAt;
+      continue;
+    }
+    if (
+      activeSince &&
+      (event.eventType === 'PAUSE' || event.eventType === 'COMPLETE')
+    ) {
+      duration += Math.max(
+        0,
+        event.occurredAt.getTime() - activeSince.getTime(),
+      );
+      activeSince = null;
+    }
+  }
+  return duration;
+}
+
+export function allocateCurrencyAmount(
+  amount: Prisma.Decimal,
+  weights: { id: string; durationMilliseconds: number }[],
+) {
+  const totalDuration = weights.reduce(
+    (total, item) => total + item.durationMilliseconds,
+    0,
+  );
+  if (
+    !Number.isSafeInteger(totalDuration) ||
+    totalDuration <= 0 ||
+    weights.some(
+      (item) =>
+        !Number.isSafeInteger(item.durationMilliseconds) ||
+        item.durationMilliseconds <= 0,
+    )
+  ) {
+    throw new BadRequestException(
+      'A positive recorded production duration is required for every selected batch.',
+    );
+  }
+
+  const totalMinorUnits = amount.mul(100);
+  const rows = weights.map((item) => {
+    const exactMinorUnits = totalMinorUnits
+      .mul(item.durationMilliseconds)
+      .div(totalDuration);
+    const minorUnits = exactMinorUnits.toDecimalPlaces(
+      0,
+      Prisma.Decimal.ROUND_FLOOR,
+    );
+    return {
+      ...item,
+      minorUnits,
+      remainder: exactMinorUnits.minus(minorUnits),
+    };
+  });
+  const remainingMinorUnits = totalMinorUnits.minus(
+    rows.reduce((sum, row) => sum.plus(row.minorUnits), new Prisma.Decimal(0)),
+  );
+  const remainingCount = remainingMinorUnits.toNumber();
+  if (
+    !Number.isSafeInteger(remainingCount) ||
+    remainingCount < 0 ||
+    remainingCount > rows.length
+  ) {
+    throw new BadRequestException('The shared cost could not be allocated.');
+  }
+  rows
+    .slice()
+    .sort(
+      (left, right) =>
+        right.remainder.comparedTo(left.remainder) ||
+        left.id.localeCompare(right.id),
+    )
+    .slice(0, remainingCount)
+    .forEach((row) => {
+      row.minorUnits = row.minorUnits.plus(1);
+    });
+
+  if (rows.some((row) => row.minorUnits.isZero())) {
+    throw new BadRequestException(
+      'The shared cost must allocate at least 0.01 to each selected batch.',
+    );
+  }
+  return rows.map(({ id, durationMilliseconds, minorUnits }) => ({
+    id,
+    durationMilliseconds,
+    amount: minorUnits.div(100).toDecimalPlaces(2),
+  }));
 }
 
 function isUniqueConstraintViolation(error: unknown): boolean {
@@ -313,6 +419,235 @@ export class ProductionBatchCostService {
         createdAt: expense.createdAt.toISOString(),
       })),
     };
+  }
+
+  async allocateSharedOverhead(
+    dto: AllocateSharedOverheadDto,
+    actorId: string,
+    factoryId = DEFAULT_FACTORY_ID,
+  ) {
+    const productionBatchIds = [
+      ...new Set(dto.productionBatchIds.map((id) => id.toLowerCase())),
+    ].sort();
+    if (productionBatchIds.length !== dto.productionBatchIds.length) {
+      throw new BadRequestException(
+        'Selected production batches must be unique.',
+      );
+    }
+    const source = normalizeSourceReference(dto.sourceReference);
+    const amount = new Prisma.Decimal(String(dto.amount)).toDecimalPlaces(2);
+    const currency = dto.currency.trim().toUpperCase();
+    const idempotencyKey = dto.idempotencyKey.toLowerCase();
+    if (
+      !source.sourceReference ||
+      !dto.note.trim() ||
+      amount.isNegative() ||
+      amount.isZero() ||
+      amount.greaterThan(MAX_STORED_AMOUNT)
+    ) {
+      throw new BadRequestException(
+        'A valid source, note, and supported positive cost amount are required.',
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const batches = await tx.productionBatch.findMany({
+        where: {
+          id: { in: productionBatchIds },
+          factoryId,
+          status: ProductionBatchStatus.COMPLETED,
+        },
+        select: {
+          id: true,
+          batchNo: true,
+          materials: {
+            select: { materialCostStatus: true, costCurrency: true },
+          },
+          costExpenses: { select: { currency: true } },
+          stages: {
+            where: { status: 'COMPLETED' },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            select: {
+              events: {
+                orderBy: { ledgerSequence: 'asc' },
+                select: { eventType: true, occurredAt: true },
+              },
+            },
+          },
+        },
+      });
+      if (batches.length !== productionBatchIds.length) {
+        throw new ConflictException(
+          'Every selected batch must exist in this factory and be completed.',
+        );
+      }
+
+      const weightedBatches = batches
+        .map((batch) => ({
+          ...batch,
+          durationMilliseconds: batch.stages.reduce(
+            (total, stage) => total + activeDurationMilliseconds(stage.events),
+            0,
+          ),
+        }))
+        .sort((left, right) => left.id.localeCompare(right.id));
+      const allocations = allocateCurrencyAmount(
+        amount,
+        weightedBatches.map(({ id, durationMilliseconds }) => ({
+          id,
+          durationMilliseconds,
+        })),
+      );
+
+      const existingCurrencies = new Set<string>();
+      for (const batch of weightedBatches) {
+        if (
+          batch.materials.some(
+            (material) =>
+              material.materialCostStatus ===
+              ProductionMaterialCostStatus.MIXED_CURRENCY,
+          )
+        ) {
+          throw new ConflictException(
+            `Batch ${batch.batchNo} already contains mixed-currency material cost.`,
+          );
+        }
+        for (const material of batch.materials) {
+          if (
+            material.materialCostStatus ===
+              ProductionMaterialCostStatus.COSTED &&
+            material.costCurrency
+          ) {
+            existingCurrencies.add(material.costCurrency.trim().toUpperCase());
+          }
+        }
+        for (const expense of batch.costExpenses) {
+          existingCurrencies.add(expense.currency.trim().toUpperCase());
+        }
+      }
+      if ([...existingCurrencies].some((existing) => existing !== currency)) {
+        throw new ConflictException(
+          'Shared overhead must use the same currency as all existing costs in the selected batches.',
+        );
+      }
+
+      const commonPayload = {
+        factoryId,
+        productionBatchIds,
+        sourceReference: source.sourceReference,
+        amount: amount.toFixed(2),
+        currency,
+        note: dto.note.trim(),
+        allocations: allocations.map((allocation) => ({
+          productionBatchId: allocation.id,
+          durationMilliseconds: allocation.durationMilliseconds,
+          amount: allocation.amount.toFixed(2),
+        })),
+      };
+      const commonHash = requestHash(commonPayload);
+      const expenseKeys = allocations.map(({ id }) =>
+        deterministicUuid(`atlas-shared-overhead:${idempotencyKey}:${id}`),
+      );
+      const existingExpenses = await tx.productionBatchExpense.findMany({
+        where: { idempotencyKey: { in: expenseKeys } },
+        include: { actor: { select: { id: true, name: true, email: true } } },
+      });
+
+      if (existingExpenses.length > 0) {
+        if (existingExpenses.length !== allocations.length) {
+          throw new ConflictException(
+            'A partial shared overhead allocation already exists; contact an administrator before retrying.',
+          );
+        }
+        const existingByKey = new Map(
+          existingExpenses.map((expense) => [expense.idempotencyKey, expense]),
+        );
+        const replay = allocations.map((allocation, index) => {
+          const expenseKey = expenseKeys[index];
+          if (!expenseKey) return null;
+          const expense = existingByKey.get(expenseKey);
+          const lineHash = requestHash({
+            commonHash,
+            productionBatchId: allocation.id,
+            amount: allocation.amount.toFixed(2),
+          });
+          if (!expense || expense.requestHash !== lineHash) return null;
+          return {
+            productionBatchId: allocation.id,
+            batchNo: weightedBatches.find(
+              (batch) => batch.id === allocation.id,
+            )!.batchNo,
+            durationMinutes: Number(
+              (allocation.durationMilliseconds / 60_000).toFixed(3),
+            ),
+            amount: allocation.amount.toFixed(2),
+            expense,
+          };
+        });
+        if (replay.some((line) => line === null)) {
+          throw new ConflictException(
+            'This shared overhead key was already used for different cost data.',
+          );
+        }
+        return {
+          id: idempotencyKey,
+          currency,
+          totalAmount: amount.toFixed(2),
+          allocations: replay,
+        };
+      }
+
+      const created: {
+        productionBatchId: string;
+        batchNo: string;
+        durationMinutes: number;
+        amount: string;
+        expense: (typeof existingExpenses)[number];
+      }[] = [];
+      for (const [index, allocation] of allocations.entries()) {
+        const expenseKey = expenseKeys[index];
+        if (!expenseKey) {
+          throw new BadRequestException('Could not create an allocation key.');
+        }
+        const lineHash = requestHash({
+          commonHash,
+          productionBatchId: allocation.id,
+          amount: allocation.amount.toFixed(2),
+        });
+        const expense = await tx.productionBatchExpense.create({
+          data: {
+            productionBatchId: allocation.id,
+            factoryId,
+            category: ProductionCostCategory.OVERHEAD,
+            sourceReference: source.sourceReference,
+            sourceKey: `SHARED:${idempotencyKey}:${allocation.id}`,
+            idempotencyKey: expenseKey,
+            requestHash: lineHash,
+            amount: allocation.amount,
+            currency,
+            note: dto.note.trim(),
+            actorId,
+          },
+          include: { actor: { select: { id: true, name: true, email: true } } },
+        });
+        const batch = weightedBatches.find((item) => item.id === allocation.id);
+        created.push({
+          productionBatchId: allocation.id,
+          batchNo: batch?.batchNo ?? allocation.id,
+          durationMinutes: Number(
+            (allocation.durationMilliseconds / 60_000).toFixed(3),
+          ),
+          amount: allocation.amount.toFixed(2),
+          expense,
+        });
+      }
+      return {
+        id: idempotencyKey,
+        currency,
+        totalAmount: amount.toFixed(2),
+        allocations: created,
+      };
+    });
   }
 
   async addExpense(

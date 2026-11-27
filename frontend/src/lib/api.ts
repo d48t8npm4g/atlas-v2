@@ -12,9 +12,7 @@ function resolveApiBaseUrl(configuredUrl: string | undefined): string {
   if (schemeSeparator < 0) {
     throw new Error("NEXT_PUBLIC_API_URL must be an absolute HTTP(S) URL.");
   }
-  const authority = candidate
-    .slice(schemeSeparator + 3)
-    .split(/[/?#]/, 1)[0];
+  const authority = candidate.slice(schemeSeparator + 3).split(/[/?#]/, 1)[0];
 
   if (
     !["http:", "https:"].includes(parsed.protocol) ||
@@ -35,9 +33,7 @@ function resolveApiBaseUrl(configuredUrl: string | undefined): string {
   return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
 }
 
-export const API_BASE_URL = resolveApiBaseUrl(
-  process.env.NEXT_PUBLIC_API_URL,
-);
+export const API_BASE_URL = resolveApiBaseUrl(process.env.NEXT_PUBLIC_API_URL);
 export const API_REQUEST_TIMEOUT_MS = 30_000;
 export const AUTH_REQUEST_TIMEOUT_MS = 15_000;
 const ACTIVE_FACTORY_STORAGE_KEY = "atlas.activeFactoryId";
@@ -60,6 +56,9 @@ export function setActiveFactoryId(factoryId: string | null): void {
     } else {
       window.localStorage.removeItem(ACTIVE_FACTORY_STORAGE_KEY);
     }
+    window.dispatchEvent(
+      new CustomEvent("atlas:factory-change", { detail: factoryId }),
+    );
   } catch {
     // The server continues to use the user's default factory if storage is unavailable.
   }
@@ -247,7 +246,9 @@ export function apiFetch(
     : timeoutSignal;
   const headers = new Headers(init.headers);
   const factoryId = getActiveFactoryId();
-  if (factoryId) headers.set("X-Atlas-Factory-Id", factoryId);
+  if (factoryId && !headers.has("X-Atlas-Factory-Id")) {
+    headers.set("X-Atlas-Factory-Id", factoryId);
+  }
 
   return fetch(input, {
     ...init,

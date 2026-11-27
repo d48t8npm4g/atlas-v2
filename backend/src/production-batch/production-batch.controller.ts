@@ -29,6 +29,7 @@ import {
   ProductionStagePauseDto,
 } from './dto/production-stage-action.dto.js';
 import { CreateProductionBatchExpenseDto } from './dto/create-production-batch-expense.dto.js';
+import { AllocateSharedOverheadDto } from './dto/allocate-shared-overhead.dto.js';
 import { ReverseProductionBatchExpenseDto } from './dto/reverse-production-batch-expense.dto.js';
 
 @Controller('production-batches')
@@ -46,6 +47,20 @@ export class ProductionBatchController {
     @CurrentFactoryId() factoryId?: string,
   ) {
     return this.productionBatchCostService.findCost(id, factoryId);
+  }
+
+  @Post('cost/overhead-allocations')
+  @Roles(UserRole.ADMIN, UserRole.RESPONSIBLE_MANAGER)
+  async allocateSharedOverhead(
+    @Body() dto: AllocateSharedOverheadDto,
+    @CurrentUser() user: AuthUserResponse,
+    @CurrentFactoryId() factoryId?: string,
+  ) {
+    return this.productionBatchCostService.allocateSharedOverhead(
+      dto,
+      user.id,
+      factoryId,
+    );
   }
 
   @Post(':id/cost/expenses')

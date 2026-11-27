@@ -66,6 +66,9 @@ describe('AuthService', () => {
       updateMany: jest.fn<(args: unknown) => Promise<{ count: number }>>(),
     },
     factoryMembership: {
+      findUnique: jest.fn<(args: unknown) => Promise<unknown>>(),
+      count: jest.fn<(args: unknown) => Promise<number>>(),
+      update: jest.fn<(args: unknown) => Promise<unknown>>(),
       updateMany: jest.fn<(args: unknown) => Promise<{ count: number }>>(),
     },
     auditLog: {
@@ -350,10 +353,15 @@ describe('AuthService', () => {
 
   it('keeps the final active administrator from being deactivated', async () => {
     transaction.user.findUnique.mockResolvedValue({
+      id: 'admin-1',
+      isActive: true,
+      factoryMemberships: [{ factoryId: 'default-factory' }],
+    });
+    transaction.factoryMembership.findUnique.mockResolvedValue({
       role: UserRole.ADMIN,
       isActive: true,
     });
-    transaction.user.count.mockResolvedValue(1);
+    transaction.factoryMembership.count.mockResolvedValue(1);
 
     await expect(
       service.updateUser('admin-1', 'admin-2', { isActive: false }),
@@ -361,10 +369,31 @@ describe('AuthService', () => {
 
     expect(transaction.user.findUnique).toHaveBeenCalledWith({
       where: { id: 'admin-1' },
+      select: {
+        id: true,
+        isActive: true,
+        factoryMemberships: {
+          where: { isActive: true, role: UserRole.ADMIN },
+          select: { factoryId: true },
+        },
+      },
+    });
+    expect(transaction.factoryMembership.findUnique).toHaveBeenCalledWith({
+      where: {
+        userId_factoryId: {
+          userId: 'admin-1',
+          factoryId: 'default-factory',
+        },
+      },
       select: { role: true, isActive: true },
     });
-    expect(transaction.user.count).toHaveBeenCalledWith({
-      where: { role: UserRole.ADMIN, isActive: true },
+    expect(transaction.factoryMembership.count).toHaveBeenCalledWith({
+      where: {
+        factoryId: 'default-factory',
+        role: UserRole.ADMIN,
+        isActive: true,
+        user: { isActive: true },
+      },
     });
     expect(transaction.user.update).not.toHaveBeenCalled();
     expect(transaction.passwordResetToken.deleteMany).not.toHaveBeenCalled();

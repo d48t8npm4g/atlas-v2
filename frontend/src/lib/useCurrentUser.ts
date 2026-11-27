@@ -20,6 +20,7 @@ export function useCurrentUser() {
     canApproveQuality:
       isAdmin || role === "RESPONSIBLE_MANAGER" || role === "QUALITY",
     canManageProduction: isAdmin || isLegacyOperator || role === "PRODUCTION",
+    canManageCosts: isAdmin || role === "RESPONSIBLE_MANAGER",
     canManageStock: isAdmin || isLegacyOperator || role === "WAREHOUSE",
   };
 }
