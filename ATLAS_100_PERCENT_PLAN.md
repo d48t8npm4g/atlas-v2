@@ -183,7 +183,7 @@ Mevcut kodda cookie/JWT oturumu, roller, audit, fabrika kapsamı, alış/satış
 
 **Kalan işler:**
 
-- Migration'ı PostgreSQL'e uygula ve yanlış fabrika/hat/parti/aktör, UPDATE/DELETE ve iptal parti negatif trigger senaryolarını çalıştır.
+- Zaten canlı DB'de doğrulanan fabrika/hat snapshot ve append-only UPDATE/DELETE kontrollerine ek olarak yanlış aktör ve iptal parti senaryolarını PostgreSQL'de kabul et; mevcut pozitif/negatif kontrolleri dokümante et.
 - Saha ile ürün/hat/vardiya ve etkili tarih bazlı hedefleri; kalite kusur sınıfları ve kabul eşiğini tanımla. Plan miktarı/gerçek miktar oranı resmi hat kapasite hedefi değildir.
 - Olay olmayan zamanı güvenli kabul etme; çalışan-saat/tehlike maruziyeti, düzeltici faaliyet ve risk inceleme kaydını tamamla.
 - Rol/fabrika negatif kabulini ve rapor hesabının bağımsız mutabakatını operatör/mesul müdürle doğrula.
@@ -260,7 +260,6 @@ Mevcut kodda cookie/JWT oturumu, roller, audit, fabrika kapsamı, alış/satış
 
 **Kalan işler:**
 
-- Disposable E2E veritabanı/runner kuruldu; mevcut suite 39 migration üzerinde 3 suite/30 test geçti. Bu suite'i alış faturası→kalite→üretim→bitmiş lot→satış→iade zincirini ve miktar/maliyet/audit mutabakatını kapsayacak şekilde genişletip tekrar çalıştır.
 - Alış faturası → lot kabulü/karantina → COA/analiz → kalite onayı → üretim aşamaları ve tüketimi → bitmiş ürün lotu → satış/fatura → iade/ters stok hareketi senaryosunu çalıştır.
 - Her aşamada bakiye, miktar, fiyat/vergi, maliyet, fabrika, aktör ve audit kaydını karşılaştır.
 - Mükerrer API isteği, yarışan stok işlemi, yetkisiz rol, yanlış fabrika ve dosya hatası negatif senaryolarını ekle.
